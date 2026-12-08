@@ -46,8 +46,10 @@ class BasemapPlot:
 
         self.create_plot()
         x_pt, y_pt = self.m(self.gps_location['longitude'],self.gps_location['latitude'])
-        self.point = self.m.plot(x_pt, y_pt,'bo')[0]
-        self.point.set_data(x_pt,y_pt)
+        # matplotlib >= 3 requires sequences: plot()/set_data() reject bare
+        # floats ("x must be a sequence").
+        self.point = self.m.plot([x_pt], [y_pt],'bo')[0]
+        self.point.set_data([x_pt],[y_pt])
         plt.text(x_pt, y_pt, 'Lat:{} Lon:{}'.\
             format(\
                 round(self.gps_location['latitude'],2),\

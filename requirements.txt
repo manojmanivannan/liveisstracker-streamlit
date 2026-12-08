@@ -1,6 +1,15 @@
-mysql-connector
-numpy
-streamlit
-geopy
-plotly
-basemap
+# Pinned: the container image published to ghcr.io is built from this file,
+# so the versions here must stay reproducible.
+#
+# plotly stays on 5.x deliberately -- Plotly 6 removed the Mapbox-based
+# traces (Scattermapbox) that PlotMap/PlotlyFig.py uses.
+# basemap 2.0.0 ships manylinux wheels for CPython up to 3.13, which is why
+# the Dockerfile uses python:3.13-slim.
+basemap==2.0.0
+geopy==2.5.0
+mysql-connector-python==26.10.0
+numpy==2.3.5
+plotly==5.24.1
+pytz==2026.6
+python-dateutil==4.0.0
+streamlit==1.68.0
