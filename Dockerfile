@@ -30,7 +30,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Streamlit only writes caches, and those go under HOME (/tmp), so the app can
-# run unprivileged.
+# run unprivileged. UID 10001 must match the `uid` of the mapbox-token sops
+# secret in the deployment repo (nuc-nix modules/secrets.nix), or the
+# read-only bind mount is unreadable inside the container.
 RUN useradd --uid 10001 --no-create-home --user-group app
 USER 10001
 
