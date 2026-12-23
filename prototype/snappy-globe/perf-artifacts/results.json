@@ -1,0 +1,80 @@
+[
+  {
+    "label": "phone-headless-4x",
+    "viewport": "390x844 @2x",
+    "cpuThrottle": 4,
+    "renderer": "ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 4090/PCIe/SSE2, OpenGL ES 3.2)",
+    "longTasksDuringWindow": 3,
+    "fps": {
+      "avg": 60,
+      "min": 60,
+      "max": 60
+    },
+    "p95Ms": {
+      "avg": 16.7,
+      "max": 16.8
+    },
+    "longFramesInLast240": 0,
+    "motion": {
+      "dLat": 0.04462,
+      "dLng": 0.06434,
+      "fps": 56.03418085031871
+    },
+    "final": {
+      "lat": -37.26715652103561,
+      "lng": 39.35015990460454,
+      "altKm": 432.64529899320576,
+      "speedKmh": 27538.684839067,
+      "fps": 60.00300015000751,
+      "p95Ms": 16.700000000000728,
+      "maxFrameMs": 16.80000000000291,
+      "over20ms": 0,
+      "dpr": 2,
+      "fixAgeS": 7.898,
+      "offsetKm": 1.5463089786901942,
+      "tleAgeH": 5.972881035563151,
+      "tleStatus": "live",
+      "fixError": null
+    },
+    "errors": []
+  },
+  {
+    "label": "desktop-headless",
+    "viewport": "1440x900 @1x",
+    "cpuThrottle": 1,
+    "renderer": "ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 4090/PCIe/SSE2, OpenGL ES 3.2)",
+    "longTasksDuringWindow": 3,
+    "fps": {
+      "avg": 60,
+      "min": 60,
+      "max": 60
+    },
+    "p95Ms": {
+      "avg": 16.7,
+      "max": 16.8
+    },
+    "longFramesInLast240": 0,
+    "motion": {
+      "dLat": 0.04139,
+      "dLng": 0.05693,
+      "fps": 60.00300015000751
+    },
+    "final": {
+      "lat": -36.2498577130555,
+      "lng": 40.78776758290326,
+      "altKm": 432.2942885939007,
+      "speedKmh": 27539.425283736,
+      "fps": 60.00300015000751,
+      "p95Ms": 16.799999999999272,
+      "maxFrameMs": 16.80000000000291,
+      "over20ms": 0,
+      "dpr": 1,
+      "fixAgeS": 2.751,
+      "offsetKm": 1.5456510357579,
+      "tleAgeH": 5.979784646674262,
+      "tleStatus": "live",
+      "fixError": null
+    },
+    "errors": []
+  }
+]
