@@ -9,6 +9,19 @@ import {
 } from 'react';
 import Globe, { type GlobeMethods } from 'react-globe.gl';
 import * as THREE from 'three';
+import type { IssPositionSample } from '../live/types';
+import {
+  ISS_MARKER_SCALE,
+  NADIR_POOL_ALTITUDE,
+  altitudeKmToGlobeFraction,
+  buildIssModel,
+  buildNadirPool,
+  buildNadirTether,
+  disposeThreeObject,
+  orientIss,
+  setIssDesaturated,
+  updateNadirVisuals,
+} from './marker';
 
 export interface GroundTrackPoint {
   lat: number;
@@ -58,7 +71,11 @@ export interface IssGlobeProps {
   homeCity?: HomePin | null;
   /** Home↔ISS arc(s) rendered via `arcsData`. */
   arcs?: ReadonlyArray<GlobeArc>;
-  /** Custom 3D objects (e.g., primitive ISS model) for the custom layer. */
+  /** Imperative 60 fps ISS position sampler called inside the globe's rAF loop. */
+  sampleIssPosition?: (nowSec: number) => IssPositionSample | null;
+  /** Desaturates the 3D ISS marker and nadir visuals (e.g. during `lastKnown` staleness). */
+  issDesaturated?: boolean;
+  /** Custom 3D objects override for the custom layer. */
   customLayerData?: ReadonlyArray<object>;
   customThreeObject?: THREE.Object3D | ((obj: object) => THREE.Object3D);
   customThreeObjectUpdate?: (obj: THREE.Object3D, sliceData: object) => void;
@@ -75,6 +92,13 @@ const EMPTY_PATHS: object[] = [];
 const EMPTY_ARCS: object[] = [];
 const EMPTY_HTML: object[] = [];
 const EMPTY_CUSTOM: object[] = [];
+const BUILTIN_ISS_LAYER_DATA: ReadonlyArray<object> = [{}];
+const NOOP_CUSTOM_UPDATE = (): void => {};
+
+// Pre-allocated vectors for zero-GC 60 fps ISS & nadir updates.
+const _issPos = new THREE.Vector3();
+const _issForward = new THREE.Vector3();
+const _nadirPos = new THREE.Vector3();
 
 const GROUND_TRACK_COLOR = 'rgba(94, 234, 212, 0.35)';
 const ARC_COLOR = 'rgba(94, 234, 212, 0.7)';
@@ -127,6 +151,8 @@ export function IssGlobe({
   groundTracks,
   homeCity,
   arcs,
+  sampleIssPosition,
+  issDesaturated = false,
   customLayerData,
   customThreeObject,
   customThreeObjectUpdate,
@@ -135,6 +161,16 @@ export function IssGlobe({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const globeRef = useRef<GlobeMethods | undefined>(undefined);
   const directionalLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const issMarkerRef = useRef<THREE.Group | null>(null);
+  const nadirPoolRef = useRef<THREE.Mesh | null>(null);
+  const nadirTetherRef = useRef<THREE.Line | null>(null);
+  const subSolarRef = useRef<SubSolarPoint | null | undefined>(subSolar);
+  const sampleIssPositionRef = useRef<IssGlobeProps['sampleIssPosition']>(sampleIssPosition);
+  const issDesaturatedRef = useRef<boolean>(issDesaturated);
+
+  subSolarRef.current = subSolar;
+  sampleIssPositionRef.current = sampleIssPosition;
+  issDesaturatedRef.current = issDesaturated;
 
   const [size, setSize] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1024,
@@ -222,23 +258,122 @@ export function IssGlobe({
     };
   }, []);
 
-  // Pause WebGL rAF render loop while tab is hidden; resume when visible.
+  // Sync desaturated marker state for Ticket #17's `lastKnown` tier.
   useEffect(() => {
-    const handleVisibility = () => {
+    const marker = issMarkerRef.current;
+    if (marker) {
+      setIssDesaturated(marker, issDesaturated);
+    }
+  }, [issDesaturated]);
+
+  // Clean up nadir pool, tether, and built-in ISS marker resources on unmount.
+  useEffect(() => {
+    return () => {
       const globe = globeRef.current;
-      if (!globe) return;
-      if (document.hidden) {
-        globe.pauseAnimation();
-      } else {
-        globe.resumeAnimation();
+      const scene = globe?.scene();
+
+      if (nadirPoolRef.current) {
+        scene?.remove(nadirPoolRef.current);
+        disposeThreeObject(nadirPoolRef.current);
+        nadirPoolRef.current = null;
+      }
+      if (nadirTetherRef.current) {
+        scene?.remove(nadirTetherRef.current);
+        disposeThreeObject(nadirTetherRef.current);
+        nadirTetherRef.current = null;
+      }
+      if (issMarkerRef.current) {
+        disposeThreeObject(issMarkerRef.current);
+        issMarkerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Single rAF loop for imperative 60 fps ISS + nadir pool + tether updates,
+  // coupled with `visibilitychange` so BOTH the WebGL loop and ISS rAF loop pause
+  // when `document.hidden` and resume cleanly when visible.
+  const hasIssSampler = Boolean(sampleIssPosition);
+
+  useEffect(() => {
+    let rafId = 0;
+
+    const tickIss = () => {
+      rafId = 0;
+      if (document.hidden) return;
+
+      const globe = globeRef.current;
+      const marker = issMarkerRef.current;
+      const sampler = sampleIssPositionRef.current;
+
+      if (globe && marker && sampler) {
+        const sample = sampler(Date.now() / 1000);
+        const pool = nadirPoolRef.current;
+        const tether = nadirTetherRef.current;
+
+        if (!sample) {
+          marker.visible = false;
+          if (pool) pool.visible = false;
+          if (tether) tether.visible = false;
+        } else {
+          const here = globe.getCoords(
+            sample.lat,
+            sample.lon,
+            altitudeKmToGlobeFraction(sample.altKm),
+          );
+          _issPos.set(here.x, here.y, here.z);
+          marker.position.copy(_issPos);
+          marker.visible = true;
+
+          if (sample.ahead) {
+            const next = globe.getCoords(
+              sample.ahead.lat,
+              sample.ahead.lon,
+              altitudeKmToGlobeFraction(sample.ahead.altKm),
+            );
+            _issForward.set(next.x - _issPos.x, next.y - _issPos.y, next.z - _issPos.z);
+            orientIss(marker, _issPos, _issForward);
+          }
+
+          const nadir = globe.getCoords(sample.lat, sample.lon, NADIR_POOL_ALTITUDE);
+          _nadirPos.set(nadir.x, nadir.y, nadir.z);
+          updateNadirVisuals(pool, tether, _issPos, _nadirPos, issDesaturatedRef.current);
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tickIss);
+    };
+
+    const startIssLoop = () => {
+      if (!globeReady || !hasIssSampler || document.hidden || rafId !== 0) return;
+      rafId = window.requestAnimationFrame(tickIss);
+    };
+
+    const stopIssLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
       }
     };
 
+    const handleVisibility = () => {
+      const globe = globeRef.current;
+      if (document.hidden) {
+        stopIssLoop();
+        globe?.pauseAnimation();
+      } else {
+        globe?.resumeAnimation();
+        startIssLoop();
+      }
+    };
+
+    startIssLoop();
     document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
+      stopIssLoop();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [globeReady, hasIssSampler]);
 
   const positionSunLight = useCallback((globe: GlobeMethods, point: SubSolarPoint) => {
     const dirLight = directionalLightRef.current;
@@ -267,8 +402,21 @@ export function IssGlobe({
     const ambient = new THREE.AmbientLight(0xdbe8ff, 1.35);
     const directional = new THREE.DirectionalLight(0xfff6e8, 1.65);
     directionalLightRef.current = directional;
-    positionSunLight(globe, subSolar ?? DEFAULT_SUB_SOLAR);
+    positionSunLight(globe, subSolarRef.current ?? DEFAULT_SUB_SOLAR);
     globe.lights([ambient, directional]);
+
+    // Mount nadir light pool and faint tether once onto the globe scene
+    const scene = globe.scene();
+    if (!nadirPoolRef.current) {
+      const pool = buildNadirPool();
+      scene.add(pool);
+      nadirPoolRef.current = pool;
+    }
+    if (!nadirTetherRef.current) {
+      const tether = buildNadirTether();
+      scene.add(tether);
+      nadirTetherRef.current = tether;
+    }
 
     if (document.hidden) {
       globe.pauseAnimation();
@@ -276,7 +424,7 @@ export function IssGlobe({
 
     setGlobeReady(true);
     onGlobeReady?.(globe);
-  }, [onGlobeReady, positionSunLight, subSolar]);
+  }, [onGlobeReady, positionSunLight]);
 
   // Reposition directional sunlight whenever sub-solar coordinates update.
   useEffect(() => {
@@ -318,10 +466,30 @@ export function IssGlobe({
     () => (homeCity ? [homeCity] : EMPTY_HTML),
     [homeCity],
   );
-  const customData = useMemo(
-    () => (customLayerData && customLayerData.length > 0 ? [...customLayerData] : EMPTY_CUSTOM),
-    [customLayerData],
-  );
+  const useBuiltinIssLayer = Boolean(sampleIssPosition) && !customLayerData && !customThreeObject;
+
+  const builtinIssObject = useCallback(() => {
+    if (issMarkerRef.current) {
+      disposeThreeObject(issMarkerRef.current);
+    }
+    const group = buildIssModel();
+    group.scale.setScalar(ISS_MARKER_SCALE);
+    group.visible = false;
+    setIssDesaturated(group, issDesaturatedRef.current);
+    issMarkerRef.current = group;
+    return group;
+  }, []);
+
+  const customData = useMemo(() => {
+    if (customLayerData && customLayerData.length > 0) return [...customLayerData];
+    if (useBuiltinIssLayer) return [...BUILTIN_ISS_LAYER_DATA];
+    return EMPTY_CUSTOM;
+  }, [customLayerData, useBuiltinIssLayer]);
+
+  const resolvedCustomThreeObject = useBuiltinIssLayer ? builtinIssObject : customThreeObject;
+  const resolvedCustomThreeObjectUpdate = useBuiltinIssLayer
+    ? NOOP_CUSTOM_UPDATE
+    : customThreeObjectUpdate;
 
   const pathPointsAccessor = useCallback(
     (d: object) => (d as GroundTrackPath).points as GroundTrackPoint[],
@@ -379,8 +547,8 @@ export function IssGlobe({
         htmlAltitude={0}
         htmlElement={htmlElementAccessor}
         customLayerData={customData}
-        customThreeObject={customThreeObject}
-        customThreeObjectUpdate={customThreeObjectUpdate}
+        customThreeObject={resolvedCustomThreeObject}
+        customThreeObjectUpdate={resolvedCustomThreeObjectUpdate}
         onGlobeReady={handleGlobeReady}
       />
     </div>
