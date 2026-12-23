@@ -7,7 +7,7 @@ export const AU_KM = 149_597_870.7;
 /** Mean Earth radius used for the cylindrical umbra shadow test (km). */
 export const EARTH_SHADOW_RADIUS_KM = 6371;
 
-export interface SubSolarCoordinates {
+export interface SubSolarPoint {
   readonly lat: number;
   readonly lon: number;
 }
@@ -28,7 +28,7 @@ export function getSunEciKm(date: Date): EciKm {
 /**
  * Compute the sub-solar point (`lat` in `[-90, 90]`, `lon` in `[-180, 180]`) at `date`.
  */
-export function getSubSolarPoint(date: Date): SubSolarCoordinates {
+export function getSubSolarPoint(date: Date): SubSolarPoint {
   const sunEci = getSunEciKm(date);
   const sunEcf = eciToEcf(sunEci, gstime(date));
   const { lat, lon } = ecefToGeodetic(sunEcf);

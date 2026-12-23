@@ -10,7 +10,6 @@ import {
   parseWhereTheIssPayload,
   saveStoredFix,
   validateStoredFix,
-  wrapLongitude,
 } from './fix';
 import type { LiveFix } from './types';
 
@@ -47,18 +46,6 @@ function createMemoryStorage(): Storage {
     },
   };
 }
-
-describe('wrapLongitude', () => {
-  it('wraps [0, 360) and out-of-range longitudes into [-180, 180]', () => {
-    expect(wrapLongitude(272.49204129867)).toBeCloseTo(-87.50795870133, 8);
-    expect(wrapLongitude(0)).toBe(0);
-    expect(wrapLongitude(180)).toBe(180);
-    expect(wrapLongitude(-180)).toBe(-180);
-    expect(wrapLongitude(181)).toBe(-179);
-    expect(wrapLongitude(359)).toBe(-1);
-    expect(wrapLongitude(360)).toBe(0);
-  });
-});
 
 describe('parseWhereTheIssPayload', () => {
   it('parses a verified wheretheiss.at response and wraps solar_lon > 180', () => {

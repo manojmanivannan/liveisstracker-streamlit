@@ -1,3 +1,5 @@
+import { fetchWithTimeout, getDefaultStorage } from '../lib/browser';
+import { wrapLongitude } from '../lib/geo';
 import type { LiveFix } from './types';
 
 export const FIX_STORAGE_KEY = 'iss.fix.v1';
@@ -33,29 +35,12 @@ export class LiveFixFetchError extends Error {
   }
 }
 
-function getDefaultStorage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
 function isFiniteInRange(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 }
 
 function isPositiveFinite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
-}
-
-/**
- * Wrap any longitude angle in degrees (including `[0, 360)` from `wheretheiss.at` `solar_lon`)
- * into the standard `[-180, 180]` range.
- */
-export function wrapLongitude(lon: number): number {
-  const wrapped = ((((lon + 180) % 360) + 360) % 360) - 180;
-  return wrapped === -180 && lon > 0 ? 180 : wrapped;
 }
 
 /** Parse `X-Rate-Limit-Remaining` header into a non-negative integer, or `null` if absent/invalid. */
@@ -249,70 +234,50 @@ export async function fetchLiveFix(
   fetchFn: typeof fetch = fetch,
   nowFn: () => number = Date.now,
 ): Promise<LiveFixFetchResult> {
-  const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => {
-    controller.abort(new Error('Live fix request timed out'));
-  }, FIX_FETCH_TIMEOUT_MS);
-
-  const onExternalAbort = () => {
-    controller.abort(externalSignal?.reason);
-  };
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      globalThis.clearTimeout(timeoutId);
-      controller.abort(externalSignal.reason);
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-    }
-  }
-
   const requestStartMs = nowFn();
+  // Simple GET with NO custom headers to avoid CORS preflight.
+  const response = await fetchWithTimeout(
+    WHERETHEISS_URL,
+    FIX_FETCH_TIMEOUT_MS,
+    externalSignal,
+    fetchFn,
+  );
+  const responseEndMs = nowFn();
 
-  try {
-    // Simple GET with NO custom headers to avoid CORS preflight.
-    const response = await fetchFn(WHERETHEISS_URL, {
-      signal: controller.signal,
-    });
-    const responseEndMs = nowFn();
+  const rateRemaining = parseRateLimitRemaining(response.headers);
+  const retryAfterMs = parseRetryAfterMs(response.headers, responseEndMs);
 
-    const rateRemaining = parseRateLimitRemaining(response.headers);
-    const retryAfterMs = parseRetryAfterMs(response.headers, responseEndMs);
-
-    if (!response.ok) {
-      throw new LiveFixFetchError(`wheretheiss.at request failed with HTTP ${response.status}`, {
-        httpStatus: response.status,
-        retryAfterMs,
-        rateRemaining,
-      });
-    }
-
-    let json: unknown;
-    try {
-      json = await response.json();
-    } catch (err) {
-      throw new LiveFixFetchError('wheretheiss.at returned invalid JSON', {
-        httpStatus: response.status,
-        rateRemaining,
-        cause: err,
-      });
-    }
-
-    const fix = parseWhereTheIssPayload(json, responseEndMs);
-    if (!fix) {
-      throw new LiveFixFetchError('wheretheiss.at returned an invalid live fix payload', {
-        httpStatus: response.status,
-        rateRemaining,
-      });
-    }
-
-    return {
-      fix,
-      requestStartMs,
-      responseEndMs,
+  if (!response.ok) {
+    throw new LiveFixFetchError(`wheretheiss.at request failed with HTTP ${response.status}`, {
+      httpStatus: response.status,
+      retryAfterMs,
       rateRemaining,
-    };
-  } finally {
-    globalThis.clearTimeout(timeoutId);
-    externalSignal?.removeEventListener('abort', onExternalAbort);
+    });
   }
+
+  let json: unknown;
+  try {
+    json = await response.json();
+  } catch (err) {
+    throw new LiveFixFetchError('wheretheiss.at returned invalid JSON', {
+      httpStatus: response.status,
+      rateRemaining,
+      cause: err,
+    });
+  }
+
+  const fix = parseWhereTheIssPayload(json, responseEndMs);
+  if (!fix) {
+    throw new LiveFixFetchError('wheretheiss.at returned an invalid live fix payload', {
+      httpStatus: response.status,
+      rateRemaining,
+    });
+  }
+
+  return {
+    fix,
+    requestStartMs,
+    responseEndMs,
+    rateRemaining,
+  };
 }

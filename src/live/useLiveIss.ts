@@ -17,7 +17,8 @@ import {
   sampleRingBuffer,
   type GroundTrackSample,
 } from '../lib/propagate';
-import { getSubSolarPoint } from '../lib/sunlight';
+import { readPrefersReducedMotion } from '../lib/reducedMotion';
+import { getSubSolarPoint, type SubSolarPoint } from '../lib/sunlight';
 import {
   fetchLiveFix,
   LiveFixFetchError,
@@ -52,11 +53,6 @@ import type {
 const GROUND_TRACK_REFRESH_MS = 2 * 60 * 1000; // 2 minutes
 const HUD_TICK_MS = 1_000; // 1 Hz
 const RING_BUFFER_RESEED_MARGIN_SEC = 60;
-
-export interface SubSolarCoords {
-  readonly lat: number;
-  readonly lng: number;
-}
 
 export interface UseLiveIssOptions {
   /** Disables 1 s correction blends in favor of instant snaps when reduced motion is preferred. */
@@ -93,20 +89,12 @@ export interface UseLiveIssResult {
   /** Propagated ±45 min ground track (46 points), recomputed on TLE/snap and every ~2 min. */
   readonly groundTrack: ReadonlyArray<GroundTrackSample>;
   /** Sub-solar point for orienting the globe's directional sunlight. */
-  readonly subSolar: SubSolarCoords;
+  readonly subSolar: SubSolarPoint;
   /**
    * Imperative 60 fps sampler for the globe rAF loop — reads from the 601-sample
    * ECEF ring buffer ref with zero React state updates per frame.
    */
   readonly getSampleAt: (nowSec?: number) => IssPositionSample | null;
-}
-
-function readReducedMotionPreference(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
 }
 
 function readInitialHidden(): boolean {
@@ -127,29 +115,50 @@ function fixToPositionSample(fix: LiveFix): IssPositionSample {
   };
 }
 
-function formatStatusBadge(
+interface StatusPresentation {
+  readonly statusText: string | null;
+  readonly statusDetail: string | null;
+  readonly summaryPhrase: string;
+}
+
+function describeLiveStatus(
   status: LiveStatus,
   ageSec: number | null,
-): { statusText: string | null; statusDetail: string | null } {
+): StatusPresentation {
   switch (status) {
     case 'connecting':
-      return { statusText: 'Connecting…', statusDetail: null };
-    case 'live':
-      return { statusText: null, statusDetail: null };
-    case 'stale':
       return {
-        statusText: `Updated ${formatAge(ageSec)} ago`,
+        statusText: 'Connecting…',
         statusDetail: null,
+        summaryPhrase: 'Status: Connecting.',
       };
-    case 'lastKnown':
+    case 'live':
       return {
-        statusText: `Last known · ${formatAge(ageSec)} ago`,
-        statusDetail: 'Reconnecting…',
+        statusText: null,
+        statusDetail: null,
+        summaryPhrase: 'Status: Live.',
       };
+    case 'stale': {
+      const age = formatAge(ageSec);
+      return {
+        statusText: `Updated ${age} ago`,
+        statusDetail: null,
+        summaryPhrase: `Status: Updated ${age} ago.`,
+      };
+    }
+    case 'lastKnown': {
+      const age = formatAge(ageSec);
+      return {
+        statusText: `Last known · ${age} ago`,
+        statusDetail: 'Reconnecting…',
+        summaryPhrase: `Status: Last known, ${age} ago. Reconnecting.`,
+      };
+    }
     case 'frozen':
       return {
         statusText: 'Data too old — retrying',
         statusDetail: null,
+        summaryPhrase: 'Status: Data too old — retrying.',
       };
   }
 }
@@ -162,7 +171,7 @@ function buildLiveSummary(params: {
   distanceKm: number | null;
   home: HomeCity | null;
   status: LiveStatus;
-  ageSec: number | null;
+  statusPhrase: string;
 }): string {
   const {
     latitude,
@@ -172,7 +181,7 @@ function buildLiveSummary(params: {
     distanceKm,
     home,
     status,
-    ageSec,
+    statusPhrase,
   } = params;
 
   if (latitude === null || longitude === null) {
@@ -189,41 +198,21 @@ function buildLiveSummary(params: {
       ? `, ${formatDistanceKm(distanceKm)} from ${home.name}`
       : '';
 
-  let statusPhrase: string;
-  switch (status) {
-    case 'live':
-      statusPhrase = 'Status: Live.';
-      break;
-    case 'stale':
-      statusPhrase = `Status: Updated ${formatAge(ageSec)} ago.`;
-      break;
-    case 'lastKnown':
-      statusPhrase = `Status: Last known, ${formatAge(ageSec)} ago. Reconnecting.`;
-      break;
-    case 'frozen':
-      statusPhrase = 'Status: Data too old — retrying.';
-      break;
-    case 'connecting':
-      statusPhrase = 'Status: Connecting.';
-      break;
-  }
-
   return `ISS at ${coords}, altitude ${alt}, orbital speed ${speed}${distancePhrase}. ${statusPhrase}`;
 }
 
-function computeSubSolarForState(state: LiveIssState, nowMs: number): SubSolarCoords {
+function computeSubSolarForState(state: LiveIssState, nowMs: number): SubSolarPoint {
   if (
     state.status === 'live' &&
     state.fix &&
     state.fix.solarLat !== undefined &&
     state.fix.solarLon !== undefined
   ) {
-    return { lat: state.fix.solarLat, lng: state.fix.solarLon };
+    return { lat: state.fix.solarLat, lon: state.fix.solarLon };
   }
 
   const serverNowMs = getServerNowSec(nowMs, state.clockOffsetSec) * 1000;
-  const { lat, lon } = getSubSolarPoint(new Date(serverNowMs));
-  return { lat, lng: lon };
+  return getSubSolarPoint(new Date(serverNowMs));
 }
 
 function computeGroundTrackForState(
@@ -302,7 +291,7 @@ function buildTelemetrySnapshot(
         )
       : null;
 
-  const { statusText, statusDetail } = formatStatusBadge(state.status, fixAgeSec);
+  const { statusText, statusDetail, summaryPhrase } = describeLiveStatus(state.status, fixAgeSec);
   const issDesaturated = state.status === 'lastKnown' || state.status === 'frozen';
 
   const liveSummary =
@@ -315,7 +304,7 @@ function buildTelemetrySnapshot(
           distanceKm,
           home: state.home,
           status: state.status,
-          ageSec: fixAgeSec,
+          statusPhrase: summaryPhrase,
         })
       : previousSummary;
 
@@ -336,9 +325,9 @@ function buildTelemetrySnapshot(
 
 export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
   const reducedMotionRef = useRef<boolean>(
-    options?.reducedMotion ?? readReducedMotionPreference(),
+    options?.reducedMotion ?? readPrefersReducedMotion(),
   );
-  reducedMotionRef.current = options?.reducedMotion ?? readReducedMotionPreference();
+  reducedMotionRef.current = options?.reducedMotion ?? readPrefersReducedMotion();
 
   // Hydrate cached TLE and last fix synchronously on first render so initial paint
   // immediately displays cached telemetry as `lastKnown` (or `frozen` if >24 h old).
@@ -368,7 +357,7 @@ export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
   const [groundTrack, setGroundTrack] = useState<ReadonlyArray<GroundTrackSample>>(() =>
     computeGroundTrackForState(ensuredStateRef.current, initialNowRef.current),
   );
-  const [subSolar, setSubSolar] = useState<SubSolarCoords>(() =>
+  const [subSolar, setSubSolar] = useState<SubSolarPoint>(() =>
     computeSubSolarForState(ensuredStateRef.current, initialNowRef.current),
   );
   const [telemetry, setTelemetry] = useState<LiveTelemetrySnapshot>(() =>
@@ -390,7 +379,7 @@ export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
       const nextSubSolar = computeSubSolarForState(ensuredStateRef.current, nowMs);
       setSubSolar((prev) =>
         Math.abs(prev.lat - nextSubSolar.lat) > 0.01 ||
-        Math.abs(prev.lng - nextSubSolar.lng) > 0.01
+        Math.abs(prev.lon - nextSubSolar.lon) > 0.01
           ? nextSubSolar
           : prev,
       );
@@ -474,6 +463,7 @@ export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
           type: 'tle',
           tle: fresh,
           nowMs,
+          reducedMotion: reducedMotionRef.current,
         });
         setTle(fresh);
         setGroundTrack(computeGroundTrackForState(ensuredStateRef.current, nowMs));
@@ -592,32 +582,38 @@ export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
     const handleVisibilityChange = () => {
       const nowMs = Date.now();
       const hidden = document.hidden;
-      ensuredStateRef.current = reduce(ensuredStateRef.current, {
+      const nextState = reduce(ensuredStateRef.current, {
         type: 'visibility',
         hidden,
         nowMs,
       });
+      ensuredStateRef.current = nextState;
 
       if (hidden) {
         clearTimer();
       } else {
         syncUiFromState(nowMs, false);
         if (canPollNow() && !inFlight) {
-          schedulePoll(computeResumePollDelayMs(lastPollActivityAtMs, nowMs));
+          schedulePoll(
+            computeResumePollDelayMs(lastPollActivityAtMs, nowMs, nextState.backoffMs),
+          );
         }
       }
     };
 
     const handleOnline = () => {
       const nowMs = Date.now();
-      ensuredStateRef.current = reduce(ensuredStateRef.current, {
+      const nextState = reduce(ensuredStateRef.current, {
         type: 'online',
         online: true,
         nowMs,
       });
+      ensuredStateRef.current = nextState;
       syncUiFromState(nowMs, false);
       if (canPollNow() && !inFlight) {
-        schedulePoll(computeResumePollDelayMs(lastPollActivityAtMs, nowMs));
+        schedulePoll(
+          computeResumePollDelayMs(lastPollActivityAtMs, nowMs, nextState.backoffMs),
+        );
       }
     };
 

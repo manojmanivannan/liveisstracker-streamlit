@@ -5,6 +5,7 @@ import {
   footprintRadiusKm,
   haversineDistanceKm,
   initialBearingDeg,
+  wrapLongitude,
 } from './geo';
 
 const LONDON = { lat: 51.5074, lon: -0.1278 };
@@ -117,5 +118,18 @@ describe('footprintRadiusKm', () => {
     expect(footprintRadiusKm(0)).toBe(0);
     expect(footprintRadiusKm(-50)).toBe(0);
     expect(footprintRadiusKm(Number.NaN)).toBe(0);
+  });
+});
+
+describe('wrapLongitude', () => {
+  it('wraps [0, 360) and out-of-range longitudes into [-180, 180]', () => {
+    expect(wrapLongitude(272.49204129867)).toBeCloseTo(-87.50795870133, 8);
+    expect(wrapLongitude(0)).toBe(0);
+    expect(wrapLongitude(180)).toBe(180);
+    expect(wrapLongitude(-180)).toBe(-180);
+    expect(wrapLongitude(181)).toBe(-179);
+    expect(wrapLongitude(359)).toBe(-1);
+    expect(wrapLongitude(360)).toBe(0);
+    expect(wrapLongitude(-181)).toBe(179);
   });
 });

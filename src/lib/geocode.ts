@@ -1,4 +1,5 @@
 import type { HomeCity } from '../live/types';
+import { fetchWithTimeout, getDefaultStorage } from './browser';
 
 export const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search';
 export const HOME_STORAGE_KEY = 'iss.home.v1';
@@ -57,14 +58,6 @@ let nextAllowedRequestAtMs = 0;
 /** Reset module-level Nominatim rate-limit state (primarily for unit tests). */
 export function resetGeocodeRateLimit(): void {
   nextAllowedRequestAtMs = 0;
-}
-
-function getDefaultStorage(): GeocodeStorage | null {
-  try {
-    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
-  } catch {
-    return null;
-  }
 }
 
 function createAbortError(reason?: unknown): Error {
@@ -477,40 +470,28 @@ export async function searchPlaces(
 
   nextAllowedRequestAtMs = Math.max(nextAllowedRequestAtMs, nowFn() + GEOCODE_MIN_SPACING_MS);
 
-  const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => {
-    controller.abort(new Error('Nominatim search request timed out'));
-  }, GEOCODE_FETCH_TIMEOUT_MS);
+  // Simple GET with NO custom headers (browser Referer satisfies Nominatim policy).
+  const response = await fetchWithTimeout(
+    buildNominatimSearchUrl(trimmed),
+    GEOCODE_FETCH_TIMEOUT_MS,
+    externalSignal,
+    fetchFn,
+  );
 
-  const onExternalAbort = () => {
-    controller.abort(externalSignal?.reason);
-  };
-  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
-
-  try {
-    // Simple GET with NO custom headers (browser Referer satisfies Nominatim policy).
-    const response = await fetchFn(buildNominatimSearchUrl(trimmed), {
-      signal: controller.signal,
+  if (!response.ok) {
+    throw new GeocodeFetchError(`Nominatim request failed with HTTP ${response.status}`, {
+      httpStatus: response.status,
     });
-
-    if (!response.ok) {
-      throw new GeocodeFetchError(`Nominatim request failed with HTTP ${response.status}`, {
-        httpStatus: response.status,
-      });
-    }
-
-    let json: unknown;
-    try {
-      json = await response.json();
-    } catch (err) {
-      throw new GeocodeParseError('Nominatim returned invalid JSON', { cause: err });
-    }
-
-    const results = parseNominatimResponse(json);
-    setCachedGeocode(trimmed, results, storage, nowFn());
-    return results;
-  } finally {
-    globalThis.clearTimeout(timeoutId);
-    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
+
+  let json: unknown;
+  try {
+    json = await response.json();
+  } catch (err) {
+    throw new GeocodeParseError('Nominatim returned invalid JSON', { cause: err });
+  }
+
+  const results = parseNominatimResponse(json);
+  setCachedGeocode(trimmed, results, storage, nowFn());
+  return results;
 }

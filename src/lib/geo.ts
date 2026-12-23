@@ -72,3 +72,12 @@ export function footprintRadiusKm(altitudeKm: number): number {
   const cosAngle = EARTH_RADIUS_KM / (EARTH_RADIUS_KM + altitudeKm);
   return EARTH_RADIUS_KM * Math.acos(Math.max(-1, Math.min(1, cosAngle)));
 }
+
+/**
+ * Wrap any longitude angle in degrees (including `[0, 360)` from `wheretheiss.at` `solar_lon`)
+ * into the standard `[-180, 180]` range.
+ */
+export function wrapLongitude(lon: number): number {
+  const wrapped = ((((lon + 180) % 360) + 360) % 360) - 180;
+  return wrapped === -180 && lon > 0 ? 180 : wrapped;
+}

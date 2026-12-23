@@ -94,6 +94,7 @@ export type LiveIssEvent =
       readonly type: 'tle';
       readonly tle: StoredTle;
       readonly nowMs: number;
+      readonly reducedMotion?: boolean;
     }
   | {
       readonly type: 'error';
