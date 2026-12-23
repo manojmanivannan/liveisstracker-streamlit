@@ -3,6 +3,7 @@ import { AboutDialog } from './components/AboutDialog';
 import { CentreButton } from './components/CentreButton';
 import { CitySearch } from './components/CitySearch';
 import { Hud } from './components/Hud';
+import { PassPanel } from './components/PassPanel';
 import {
   IssGlobe,
   type GlobeArc,
@@ -19,7 +20,7 @@ export function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
 
-  const { home, setHome, groundTrack, subSolar, telemetry, getSampleAt } = useLiveIss({
+  const { tle, home, setHome, groundTrack, subSolar, telemetry, getSampleAt } = useLiveIss({
     reducedMotion,
   });
 
@@ -98,6 +99,7 @@ export function App() {
           />
         </Hud>
         <CentreButton onClick={handleCentreOnIss} />
+        <PassPanel tle={tle} home={home} />
       </div>
       <AboutDialog open={aboutOpen} onClose={handleCloseAbout} />
     </main>
