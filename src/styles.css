@@ -114,7 +114,7 @@ body,
 /* HUD Card */
 .hud-card {
   position: relative;
-  z-index: 10;
+  z-index: 30;
   pointer-events: auto;
   width: min(340px, calc(100vw - 32px));
   padding: 14px 16px;
@@ -284,6 +284,12 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
+.pass-panel-body:focus-visible,
+.city-search-dropdown:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 /* Home city HTML pin on globe */
 .home-pin {
   display: inline-flex;
@@ -407,17 +413,22 @@ a:focus-visible {
     padding: 12px 14px;
   }
 
-  .hud-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px 12px;
+  .hud-header {
+    margin-bottom: 8px;
   }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .globe-stage,
-  .icon-button,
-  .primary-button {
-    transition: none;
+  .hud-metrics {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.85fr);
+    gap: 6px 10px;
+  }
+
+  .hud-value {
+    font-size: 0.875rem;
+  }
+
+  .hud-extra {
+    margin-top: 10px;
+    padding-top: 10px;
   }
 }
 

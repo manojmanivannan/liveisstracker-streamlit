@@ -528,6 +528,8 @@ export function IssGlobe({
   const pathPointLatAccessor = useCallback((p: GroundTrackPoint) => p.lat, []);
   const pathPointLngAccessor = useCallback((p: GroundTrackPoint) => p.lng, []);
   const pathPointAltAccessor = useCallback((p: GroundTrackPoint) => p.alt ?? 0.005, []);
+  const pathColorAccessor = useCallback(() => GROUND_TRACK_COLOR, []);
+  const arcColorAccessor = useCallback(() => ARC_COLOR, []);
 
   const htmlElementAccessor = useCallback(
     (d: object) => createHomePinElement(d as HomePin),
@@ -569,15 +571,15 @@ export function IssGlobe({
         pathPointLat={pathPointLatAccessor}
         pathPointLng={pathPointLngAccessor}
         pathPointAlt={pathPointAltAccessor}
-        pathColor={GROUND_TRACK_COLOR}
+        pathColor={pathColorAccessor}
         pathStroke={1.2}
         arcsData={arcsData}
         arcStartLat="startLat"
         arcStartLng="startLng"
         arcEndLat="endLat"
         arcEndLng="endLng"
-        arcColor={ARC_COLOR}
-        arcStroke={0.4}
+        arcColor={arcColorAccessor}
+        arcStroke={null}
         htmlElementsData={htmlElementsData}
         htmlLat="lat"
         htmlLng="lng"
