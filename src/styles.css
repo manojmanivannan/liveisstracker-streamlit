@@ -1,0 +1,396 @@
+:root {
+  --bg: #0b1020;
+  --surface: rgba(13, 20, 40, 0.86);
+  --surface-solid: #111a33;
+  --surface-border: rgba(168, 192, 232, 0.24);
+  --text: #eef4ff;
+  --text-muted: #b0c2e0;
+  --accent: #5eead4;
+  --accent-text: #062126;
+  --status-connecting-bg: rgba(94, 234, 212, 0.16);
+  --status-connecting-text: #99f6e4;
+  --status-stale-bg: rgba(251, 191, 36, 0.2);
+  --status-stale-text: #fde68a;
+  --status-muted-bg: rgba(148, 163, 184, 0.22);
+  --status-muted-text: #e2e8f0;
+  --focus-ring: #5eead4;
+  --radius-card: 14px;
+  --radius-pill: 999px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    Helvetica,
+    Arial,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Full-bleed viewport container */
+.app-shell {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #121c38 0%, var(--bg) 72%);
+}
+
+/* Immediate first-paint CSS gradient Earth disc behind the WebGL canvas */
+.earth-backdrop {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(64vmin, 460px);
+  height: min(64vmin, 460px);
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 36% 32%,
+    #255494 0%,
+    #16376a 38%,
+    #0e2246 72%,
+    #09142c 100%
+  );
+  box-shadow:
+    inset -28px -24px 56px rgba(4, 8, 20, 0.72),
+    0 0 64px rgba(56, 130, 224, 0.16);
+}
+
+/* Full-bleed WebGL globe wrapper */
+.globe-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+  opacity: 0;
+  transition: opacity 300ms ease-out;
+}
+
+.globe-stage--visible {
+  opacity: 1;
+}
+
+.globe-stage canvas {
+  display: block;
+}
+
+/* DOM overlay layer above canvas */
+.ui-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  padding:
+    max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+/* HUD Card */
+.hud-card {
+  pointer-events: auto;
+  width: min(340px, calc(100vw - 32px));
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  border: 1px solid var(--surface-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgba(2, 6, 18, 0.45);
+}
+
+.hud-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.hud-title-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hud-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.status-chip--connecting,
+.status-chip--live {
+  background: var(--status-connecting-bg);
+  color: var(--status-connecting-text);
+}
+
+.status-chip--stale {
+  background: var(--status-stale-bg);
+  color: var(--status-stale-text);
+}
+
+.status-chip--lastKnown,
+.status-chip--frozen {
+  background: var(--status-muted-bg);
+  color: var(--status-muted-text);
+}
+
+.hud-metrics {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.hud-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hud-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.hud-value {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.hud-extra {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--surface-border);
+}
+
+/* Interactive controls — >= 44x44 px hit targets, visible focus, high contrast */
+button,
+input {
+  font: inherit;
+}
+
+.icon-button,
+.primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.icon-button {
+  flex-shrink: 0;
+  padding: 0;
+  font-size: 1rem;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--surface-border);
+}
+
+.icon-button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.primary-button {
+  padding: 0 20px;
+  font-size: 0.9rem;
+  color: var(--accent-text);
+  background: var(--accent);
+  border: 1px solid transparent;
+}
+
+.primary-button:hover {
+  background: #81f2e0;
+}
+
+button:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Home city HTML pin on globe */
+.home-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.home-pin-icon {
+  fill: var(--accent);
+  stroke: var(--bg);
+  stroke-width: 2;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.75));
+}
+
+.home-pin-label {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(11, 16, 32, 0.85);
+  border: 1px solid var(--surface-border);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Native <dialog> About panel */
+.about-dialog {
+  width: min(460px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+}
+
+.about-dialog::backdrop {
+  background: rgba(4, 8, 20, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.about-dialog-content {
+  padding: 20px;
+}
+
+.about-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.about-dialog-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.about-dialog-intro {
+  margin: 0 0 16px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.about-section-heading {
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.about-credit-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.about-credit-list strong {
+  color: var(--text);
+}
+
+.about-dialog-footer {
+  margin-top: 20px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Visually hidden helper for screen readers */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 767px) {
+  .hud-card {
+    width: calc(100vw - 32px);
+    padding: 12px 14px;
+  }
+
+  .hud-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .globe-stage,
+  .icon-button,
+  .primary-button {
+    transition: none;
+  }
+}
