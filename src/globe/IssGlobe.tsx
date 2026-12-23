@@ -121,20 +121,29 @@ function wrapLongitude(lng: number): number {
 function createHomePinElement(pin: HomePin): HTMLElement {
   const wrapper = document.createElement('div');
   wrapper.className = 'home-pin';
+  wrapper.style.pointerEvents = 'none';
 
   const svgNs = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNs, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('viewBox', '0 0 16 20');
   svg.setAttribute('width', '14');
-  svg.setAttribute('height', '14');
+  svg.setAttribute('height', '18');
   svg.setAttribute('aria-hidden', 'true');
   svg.classList.add('home-pin-icon');
 
-  const circle = document.createElementNS(svgNs, 'circle');
-  circle.setAttribute('cx', '8');
-  circle.setAttribute('cy', '8');
-  circle.setAttribute('r', '5');
-  svg.appendChild(circle);
+  const path = document.createElementNS(svgNs, 'path');
+  path.setAttribute(
+    'd',
+    'M8 1C4.686 1 2 3.686 2 7c0 4.418 6 11.5 6 11.5S14 11.418 14 7c0-3.314-2.686-6-6-6Z',
+  );
+  svg.appendChild(path);
+
+  const innerDot = document.createElementNS(svgNs, 'circle');
+  innerDot.setAttribute('cx', '8');
+  innerDot.setAttribute('cy', '7');
+  innerDot.setAttribute('r', '2.3');
+  innerDot.classList.add('home-pin-dot');
+  svg.appendChild(innerDot);
 
   const label = document.createElement('span');
   label.className = 'home-pin-label';
@@ -568,7 +577,7 @@ export function IssGlobe({
         arcEndLat="endLat"
         arcEndLng="endLng"
         arcColor={ARC_COLOR}
-        arcStroke={0.5}
+        arcStroke={0.4}
         htmlElementsData={htmlElementsData}
         htmlLat="lat"
         htmlLng="lng"

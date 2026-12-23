@@ -3,8 +3,11 @@ import {
   formatAge,
   formatAltitudeKm,
   formatCoordinates,
+  formatDistanceKm,
   formatOrbitalSpeed,
 } from '../lib/format';
+import { haversineDistanceKm } from '../lib/geo';
+import { loadHomeCity, saveHomeCity } from '../lib/geocode';
 import {
   buildGroundTrack,
   buildRingBuffer,
@@ -38,6 +41,7 @@ import {
   TLE_RETRY_MS,
 } from './tle';
 import type {
+  HomeCity,
   IssPositionSample,
   LiveFix,
   LiveIssState,
@@ -64,6 +68,7 @@ export interface LiveTelemetrySnapshot {
   readonly longitude: number | null;
   readonly altitudeKm: number | null;
   readonly orbitalSpeedKmh: number | null;
+  readonly distanceKm: number | null;
   readonly status: LiveStatus;
   readonly fixAgeSec: number | null;
   readonly issDesaturated: boolean;
@@ -77,6 +82,10 @@ export interface UseLiveIssResult {
   readonly tle: StoredTle | null;
   /** Most recent live fix (hydrated from `iss.fix.v1` or received from `wheretheiss.at`). */
   readonly fix: LiveFix | null;
+  /** Active home city (`iss.home.v1`), defaulting to London on first visit or `null` when cleared. */
+  readonly home: HomeCity | null;
+  /** Update or clear the persisted home city; resets distance to `null` until the next 1 Hz tick. */
+  readonly setHome: (city: HomeCity | null) => void;
   /** Current connection / staleness status. */
   readonly status: LiveStatus;
   /** 1 Hz telemetry snapshot for the HUD readouts and status badge. */
@@ -150,10 +159,21 @@ function buildLiveSummary(params: {
   longitude: number | null;
   altitudeKm: number | null;
   orbitalSpeedKmh: number | null;
+  distanceKm: number | null;
+  home: HomeCity | null;
   status: LiveStatus;
   ageSec: number | null;
 }): string {
-  const { latitude, longitude, altitudeKm, orbitalSpeedKmh, status, ageSec } = params;
+  const {
+    latitude,
+    longitude,
+    altitudeKm,
+    orbitalSpeedKmh,
+    distanceKm,
+    home,
+    status,
+    ageSec,
+  } = params;
 
   if (latitude === null || longitude === null) {
     return status === 'connecting'
@@ -164,6 +184,10 @@ function buildLiveSummary(params: {
   const coords = formatCoordinates(latitude, longitude);
   const alt = formatAltitudeKm(altitudeKm);
   const speed = formatOrbitalSpeed(orbitalSpeedKmh);
+  const distancePhrase =
+    home && distanceKm !== null
+      ? `, ${formatDistanceKm(distanceKm)} from ${home.name}`
+      : '';
 
   let statusPhrase: string;
   switch (status) {
@@ -184,7 +208,7 @@ function buildLiveSummary(params: {
       break;
   }
 
-  return `ISS at ${coords}, altitude ${alt}, orbital speed ${speed}. ${statusPhrase}`;
+  return `ISS at ${coords}, altitude ${alt}, orbital speed ${speed}${distancePhrase}. ${statusPhrase}`;
 }
 
 function computeSubSolarForState(state: LiveIssState, nowMs: number): SubSolarCoords {
@@ -259,6 +283,7 @@ function buildTelemetrySnapshot(
   nowMs: number,
   previousSummary: string | null,
   allowSummaryUpdate: boolean,
+  distancePendingTick: boolean,
 ): LiveTelemetrySnapshot {
   const state = stateRef.current;
   const sample = sampleStateAt(stateRef, nowMs / 1000);
@@ -269,6 +294,13 @@ function buildTelemetrySnapshot(
   const longitude = sample ? sample.lon : (state.fix?.lon ?? null);
   const altitudeKm = sample ? sample.altKm : (state.fix?.altKm ?? null);
   const orbitalSpeedKmh = state.fix ? state.fix.velocityKmh : null;
+  const distanceKm =
+    !distancePendingTick && state.home && latitude !== null && longitude !== null
+      ? haversineDistanceKm(
+          { lat: state.home.lat, lon: state.home.lon },
+          { lat: latitude, lon: longitude },
+        )
+      : null;
 
   const { statusText, statusDetail } = formatStatusBadge(state.status, fixAgeSec);
   const issDesaturated = state.status === 'lastKnown' || state.status === 'frozen';
@@ -280,6 +312,8 @@ function buildTelemetrySnapshot(
           longitude,
           altitudeKm,
           orbitalSpeedKmh,
+          distanceKm,
+          home: state.home,
           status: state.status,
           ageSec: fixAgeSec,
         })
@@ -290,6 +324,7 @@ function buildTelemetrySnapshot(
     longitude,
     altitudeKm,
     orbitalSpeedKmh,
+    distanceKm,
     status: state.status,
     fixAgeSec,
     issDesaturated,
@@ -320,13 +355,16 @@ export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
       type: 'hydrate',
       tle: loadStoredTle(),
       fix: loadStoredFix(),
+      home: loadHomeCity(),
       nowMs,
     });
   }
   const ensuredStateRef = stateRef as { current: LiveIssState };
+  const distancePendingTickRef = useRef<boolean>(false);
 
   const [tle, setTle] = useState<StoredTle | null>(() => ensuredStateRef.current.tle);
   const [fix, setFix] = useState<LiveFix | null>(() => ensuredStateRef.current.fix);
+  const [home, setHomeState] = useState<HomeCity | null>(() => ensuredStateRef.current.home);
   const [groundTrack, setGroundTrack] = useState<ReadonlyArray<GroundTrackSample>>(() =>
     computeGroundTrackForState(ensuredStateRef.current, initialNowRef.current),
   );
@@ -334,13 +372,19 @@ export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
     computeSubSolarForState(ensuredStateRef.current, initialNowRef.current),
   );
   const [telemetry, setTelemetry] = useState<LiveTelemetrySnapshot>(() =>
-    buildTelemetrySnapshot(ensuredStateRef, initialNowRef.current, null, true),
+    buildTelemetrySnapshot(ensuredStateRef, initialNowRef.current, null, true, false),
   );
 
   const syncUiFromState = useCallback(
     (nowMs: number, updateLiveSummary: boolean) => {
       setTelemetry((prev) =>
-        buildTelemetrySnapshot(ensuredStateRef, nowMs, prev.liveSummary, updateLiveSummary),
+        buildTelemetrySnapshot(
+          ensuredStateRef,
+          nowMs,
+          prev.liveSummary,
+          updateLiveSummary,
+          distancePendingTickRef.current,
+        ),
       );
 
       const nextSubSolar = computeSubSolarForState(ensuredStateRef.current, nowMs);
@@ -354,10 +398,29 @@ export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
     [ensuredStateRef],
   );
 
-  // 1 Hz UI ticker: updates lat/lon, altitude, orbital speed, staleness badge, and aria-live summary.
+  const setHome = useCallback(
+    (nextHome: HomeCity | null) => {
+      saveHomeCity(nextHome);
+      ensuredStateRef.current = reduce(ensuredStateRef.current, {
+        type: 'home',
+        home: nextHome,
+      });
+      setHomeState(nextHome);
+      // Reset displayed distance to `—` (`null`) immediately until the next 1 Hz tick.
+      distancePendingTickRef.current = nextHome !== null;
+      setTelemetry((prev) => ({
+        ...prev,
+        distanceKm: null,
+      }));
+    },
+    [ensuredStateRef],
+  );
+
+  // 1 Hz UI ticker: updates lat/lon, altitude, orbital speed, distance, staleness badge, and aria-live summary.
   useEffect(() => {
     const timerId = window.setInterval(() => {
       const nowMs = Date.now();
+      distancePendingTickRef.current = false;
       ensuredStateRef.current = reduce(ensuredStateRef.current, { type: 'tick', nowMs });
       syncUiFromState(nowMs, true);
     }, HUD_TICK_MS);
@@ -597,12 +660,14 @@ export function useLiveIss(options?: UseLiveIssOptions): UseLiveIssResult {
     () => ({
       tle,
       fix,
+      home,
+      setHome,
       status: telemetry.status,
       telemetry,
       groundTrack,
       subSolar,
       getSampleAt,
     }),
-    [tle, fix, telemetry, groundTrack, subSolar, getSampleAt],
+    [tle, fix, home, setHome, telemetry, groundTrack, subSolar, getSampleAt],
   );
 }
