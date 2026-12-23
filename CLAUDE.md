@@ -1,7 +1,10 @@
 # CLAUDE.md
 
-Streamlit dashboard that tracks the ISS in real time. See `README.md` for the app,
-and the container image published to GHCR.
+Vite/React/TypeScript static 3D SPA/PWA that tracks the ISS in real time, living
+in a historically Streamlit-named repository. Hosted on GitHub Pages
+(`.github/workflows/deploy.yml`) and packaged as an unprivileged static nginx
+container image on port 8501 (`.github/workflows/publish-image.yml`). See
+`README.md` for local scripts and container usage.
 
 ## Agent skills
 

@@ -1,44 +1,50 @@
-# Container image for the ISS tracker dashboard.
+# Container image for the ISS Live Tracker static SPA.
 #
 # Built and published to ghcr.io/manojmanivannan/liveisstracker-streamlit by
 # .github/workflows/publish-image.yml on every push to master, so a host only
 # has to pull it.
 #
-# python:3.13-slim is deliberate: basemap 2.0.0 publishes manylinux wheels for
-# CPython up to 3.13 (none for 3.14), and the wheel carries the GEOS/PROJ
-# support it needs, so there is no compiler or libgeos-dev in the image.
-FROM python:3.13-slim
+# Serves the compiled Vite/React/TypeScript SPA via nginx on port 8501 as
+# unprivileged UID 10001 (with all runtime temp/pid files under /tmp, so it
+# also works with a read-only root filesystem). No Mapbox secret or Python
+# runtime is required.
 
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    HOME=/tmp \
-    MPLCONFIGDIR=/tmp/mplconfig \
-    XDG_CACHE_HOME=/tmp/cache \
-    STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
-    # The app treats this as a *path* to read the token from, not the token
-    # itself. Mount the token there; without it the flat (Mapbox) view is
-    # unavailable but the orthographic view still works.
-    MAPBOX_TOKEN=/run/secrets/mapbox-token
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
-# Dependencies first, so editing the app source does not invalidate this layer.
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Dependencies first, so editing app source does not invalidate this layer.
+COPY package.json package-lock.json ./
+RUN npm ci
 
-COPY . .
+# Copy only the source files needed for typechecking and building the SPA.
+COPY index.html tsconfig.json vite.config.ts vitest.config.ts ./
+COPY public ./public
+COPY src ./src
 
-# Streamlit only writes caches, and those go under HOME (/tmp), so the app can
-# run unprivileged. UID 10001 must match the `uid` of the mapbox-token sops
-# secret in the deployment repo (nuc-nix modules/secrets.nix), or the
-# read-only bind mount is unreadable inside the container.
-RUN useradd --uid 10001 --no-create-home --user-group app
-USER 10001
+# Default to root-relative paths for container serving on port 8501; override
+# with --build-arg VITE_BASE=/subpath/ if mounted under a path prefix.
+ARG VITE_BASE=/
+ENV VITE_BASE=$VITE_BASE
+
+RUN npm run build
+
+FROM nginx:1.27-alpine
+
+# Create unprivileged UID/GID 10001 matching the existing deployment convention
+# and clear the default nginx site/assets.
+RUN addgroup -g 10001 -S app \
+    && adduser -u 10001 -S -G app -H -D app \
+    && rm -f /etc/nginx/conf.d/default.conf \
+    && rm -rf /usr/share/nginx/html/*
+
+COPY docker/nginx.conf /etc/nginx/nginx.conf
+COPY --from=builder /app/dist /usr/share/nginx/html
+
+USER 10001:10001
 
 EXPOSE 8501
 
-CMD ["streamlit", "run", "track_iss.py", \
-     "--server.port=8501", \
-     "--server.address=0.0.0.0", \
-     "--server.headless=true"]
+# Run nginx directly without the base image's root-oriented entrypoint scripts.
+ENTRYPOINT []
+CMD ["nginx", "-g", "daemon off;"]
