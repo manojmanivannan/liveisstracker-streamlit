@@ -1,8 +1,13 @@
 .git
 .github
 .gitignore
-**/__pycache__
-**/*.pyc
-.venv
-venv
+node_modules
+dist
+coverage
 .env
+.env.*
+*.local
+prototype
+.claude
+docs
+*.md
