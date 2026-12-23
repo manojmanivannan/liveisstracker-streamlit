@@ -39,3 +39,11 @@ before staging the deletions, then push once.
 - The deployed Streamlit Cloud app is an out-of-repo resource: forgetting the
   manual deletion leaves a broken URL, not a running duplicate.
 - The repository keeps its `-streamlit` name; renaming remains out of scope.
+
+## Amendment (2026-12-23)
+
+Per user direction during cutover implementation, `Dockerfile`, `.dockerignore`,
+`docker/nginx.conf`, and `.github/workflows/publish-image.yml` were retained
+rather than deleted, and updated to build and serve the static Vite/React/TS
+SPA via unprivileged nginx (UID `10001`) on port `8501` alongside the GitHub
+Pages deployment.
