@@ -394,3 +394,65 @@ a:focus-visible {
     transition: none;
   }
 }
+
+/* Centre on ISS & reduced motion */
+.centre-button {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--surface-border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(2, 6, 18, 0.45);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.centre-button:hover:not(:disabled) {
+  background: rgba(22, 34, 66, 0.94);
+  border-color: rgba(94, 234, 212, 0.55);
+}
+
+.centre-button:active:not(:disabled) {
+  background: rgba(28, 44, 82, 0.96);
+}
+
+.centre-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.centre-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.centre-button-icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.globe-stage--reduced-motion {
+  transition-duration: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .globe-stage,
+  .centre-button,
+  .icon-button,
+  .primary-button {
+    transition-duration: 0ms;
+  }
+}
