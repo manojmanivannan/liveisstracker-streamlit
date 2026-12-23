@@ -149,6 +149,13 @@ body,
   color: var(--text);
 }
 
+.status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
 .status-chip {
   display: inline-flex;
   align-items: center;
@@ -158,6 +165,13 @@ body,
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0.01em;
+}
+
+.status-detail {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text-muted);
 }
 
 .status-chip--connecting,
@@ -171,10 +185,15 @@ body,
   color: var(--status-stale-text);
 }
 
-.status-chip--lastKnown,
-.status-chip--frozen {
+.status-chip--lastKnown {
   background: var(--status-muted-bg);
   color: var(--status-muted-text);
+}
+
+.status-chip--frozen {
+  background: var(--status-muted-bg);
+  color: var(--status-stale-text);
+  border: 1px solid rgba(251, 191, 36, 0.45);
 }
 
 .hud-metrics {

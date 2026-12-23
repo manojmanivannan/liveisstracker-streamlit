@@ -8,7 +8,7 @@ export function App() {
   const globeHandleRef = useRef<IssGlobeHandle | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
 
-  const { groundTrack, subSolar, getSampleAt } = useLiveIss();
+  const { groundTrack, subSolar, telemetry, getSampleAt } = useLiveIss();
 
   const groundTracks = useMemo<ReadonlyArray<GroundTrackPath>>(
     () => (groundTrack.length > 0 ? [{ points: groundTrack }] : []),
@@ -26,9 +26,21 @@ export function App() {
         subSolar={subSolar}
         groundTracks={groundTracks}
         sampleIssPosition={getSampleAt}
+        issDesaturated={telemetry.issDesaturated}
       />
       <div className="ui-overlay">
-        <Hud statusTone="connecting" statusText="Connecting…" onOpenAbout={handleOpenAbout} />
+        <Hud
+          latitude={telemetry.latitude}
+          longitude={telemetry.longitude}
+          altitudeKm={telemetry.altitudeKm}
+          orbitalSpeedKmh={telemetry.orbitalSpeedKmh}
+          distanceKm={null}
+          statusTone={telemetry.status}
+          statusText={telemetry.statusText}
+          statusDetail={telemetry.statusDetail}
+          liveSummary={telemetry.liveSummary}
+          onOpenAbout={handleOpenAbout}
+        />
       </div>
       <AboutDialog open={aboutOpen} onClose={handleCloseAbout} />
     </main>
