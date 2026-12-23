@@ -9,6 +9,7 @@ import {
 } from 'react';
 import Globe, { type GlobeMethods } from 'react-globe.gl';
 import * as THREE from 'three';
+import { getTransitionDurationMs, readPrefersReducedMotion } from '../lib/reducedMotion';
 import type { IssPositionSample } from '../live/types';
 import {
   ISS_MARKER_SCALE,
@@ -54,7 +55,12 @@ export interface SubSolarPoint {
 export interface IssGlobeHandle {
   /** Access the underlying GlobeMethods instance for imperative 60 fps scene updates. */
   getGlobe: () => GlobeMethods | undefined;
-  /** Recenter camera on target coordinates (instant when prefers-reduced-motion is set). */
+  /**
+   * Tween camera to the ISS at altitude 1.6 over 800 ms (0 ms under reduced motion),
+   * then stop. OrbitControls remain free with no follow mode.
+   */
+  centreOnIss: (target: { lat: number; lng: number }, reducedMotion?: boolean) => void;
+  /** Recenter camera on target coordinates (instant when reduced motion is active). */
   centerOn: (
     target: { lat: number; lng: number; altitude?: number },
     durationMs?: number,
@@ -75,6 +81,8 @@ export interface IssGlobeProps {
   sampleIssPosition?: (nowSec: number) => IssPositionSample | null;
   /** Desaturates the 3D ISS marker and nadir visuals (e.g. during `lastKnown` staleness). */
   issDesaturated?: boolean;
+  /** Makes camera moves and canvas fade-in instant when `prefers-reduced-motion` is active. */
+  reducedMotion?: boolean;
   /** Custom 3D objects override for the custom layer. */
   customLayerData?: ReadonlyArray<object>;
   customThreeObject?: THREE.Object3D | ((obj: object) => THREE.Object3D);
@@ -85,6 +93,8 @@ export interface IssGlobeProps {
 
 const EARTH_TEXTURE_URL = `${import.meta.env.BASE_URL}textures/earth-2048.jpg`;
 const INITIAL_POV = { lat: 20, lng: 0, altitude: 2.2 } as const;
+const CENTRE_ON_ISS_ALTITUDE = 1.6;
+const CENTRE_ON_ISS_DURATION_MS = 800;
 const DEFAULT_SUB_SOLAR: SubSolarPoint = { lat: 15, lng: -35 };
 const RENDERER_CONFIG = { antialias: false, alpha: true } as const;
 
@@ -106,14 +116,6 @@ const ARC_COLOR = 'rgba(94, 234, 212, 0.7)';
 function wrapLongitude(lng: number): number {
   const wrapped = ((((lng + 180) % 360) + 360) % 360) - 180;
   return wrapped === -180 && lng > 0 ? 180 : wrapped;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
 }
 
 function createHomePinElement(pin: HomePin): HTMLElement {
@@ -153,6 +155,7 @@ export function IssGlobe({
   arcs,
   sampleIssPosition,
   issDesaturated = false,
+  reducedMotion = false,
   customLayerData,
   customThreeObject,
   customThreeObjectUpdate,
@@ -167,10 +170,12 @@ export function IssGlobe({
   const subSolarRef = useRef<SubSolarPoint | null | undefined>(subSolar);
   const sampleIssPositionRef = useRef<IssGlobeProps['sampleIssPosition']>(sampleIssPosition);
   const issDesaturatedRef = useRef<boolean>(issDesaturated);
+  const reducedMotionRef = useRef<boolean>(reducedMotion);
 
   subSolarRef.current = subSolar;
   sampleIssPositionRef.current = sampleIssPosition;
   issDesaturatedRef.current = issDesaturated;
+  reducedMotionRef.current = reducedMotion;
 
   const [size, setSize] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1024,
@@ -437,15 +442,31 @@ export function IssGlobe({
     ref,
     () => ({
       getGlobe: () => globeRef.current,
-      centerOn: (target, durationMs = 800) => {
+      centreOnIss: (target, reducedMotionArg) => {
         const globe = globeRef.current;
         if (!globe) return;
-        const effectiveDuration = prefersReducedMotion() ? 0 : durationMs;
+        const isReduced =
+          reducedMotionArg ?? (reducedMotionRef.current || readPrefersReducedMotion());
+        const effectiveDuration = getTransitionDurationMs(CENTRE_ON_ISS_DURATION_MS, isReduced);
         globe.pointOfView(
           {
             lat: target.lat,
             lng: wrapLongitude(target.lng),
-            altitude: target.altitude ?? 1.6,
+            altitude: CENTRE_ON_ISS_ALTITUDE,
+          },
+          effectiveDuration,
+        );
+      },
+      centerOn: (target, durationMs = CENTRE_ON_ISS_DURATION_MS) => {
+        const globe = globeRef.current;
+        if (!globe) return;
+        const isReduced = reducedMotionRef.current || readPrefersReducedMotion();
+        const effectiveDuration = getTransitionDurationMs(durationMs, isReduced);
+        globe.pointOfView(
+          {
+            lat: target.lat,
+            lng: wrapLongitude(target.lng),
+            altitude: target.altitude ?? CENTRE_ON_ISS_ALTITUDE,
           },
           effectiveDuration,
         );
@@ -505,11 +526,18 @@ export function IssGlobe({
   );
 
   const canvasVisible = globeReady && textureStatus !== 'loading';
+  const stageClassName = [
+    'globe-stage',
+    canvasVisible ? 'globe-stage--visible' : '',
+    reducedMotion ? 'globe-stage--reduced-motion' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div
       ref={containerRef}
-      className={canvasVisible ? 'globe-stage globe-stage--visible' : 'globe-stage'}
+      className={stageClassName}
       aria-label="Interactive 3D Earth globe"
     >
       <Globe
