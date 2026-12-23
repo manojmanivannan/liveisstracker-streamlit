@@ -18,6 +18,7 @@ const COARSE_STEP_MS = 30_000;
 const PASS_STEP_MS = 5_000;
 const PEAK_REFINE_STEP_MS = 1_000;
 const BISECT_PRECISION_MS = 1_000;
+const BISECT_MAX_ITERATIONS = 16;
 const MAX_PASS_DURATION_MS = 20 * 60 * 1_000;
 
 /** Civil twilight cutoff: observer's Sun must be below -6° for a dark sky. */
@@ -103,86 +104,42 @@ function evaluateVisibilityAt(
 }
 
 /**
- * Bisect an elevation threshold crossing in `[loMs, hiMs]` to ~1 s precision.
- * When `rising` is `true`, `loMs` is below threshold and `hiMs` is >= threshold;
- * returns the earliest instant >= threshold.
- * When `rising` is `false`, `loMs` is >= threshold and `hiMs` is below threshold;
- * returns the latest instant >= threshold.
+ * Bisect a monotonic boolean transition in `[loMs, hiMs]` down to ~1 s precision.
+ * - When `targetAtHi` is `true`, `loMs` is `false` and `hiMs` is `true`; returns
+ *   the earliest `true` instant (`hi`).
+ * - When `targetAtHi` is `false`, `loMs` is `true` and `hiMs` is `false`; returns
+ *   the latest `true` instant (`lo`).
+ * Stops early if `predicate(mid)` returns `null`.
  */
-function bisectElevationCrossing(
-  satrec: SatRec,
-  observerGd: ObserverRadians,
+function bisectCrossing(
   loMs: number,
   hiMs: number,
-  minElevationDeg: number,
-  rising: boolean,
+  predicate: (ms: number) => boolean | null,
+  targetAtHi: boolean,
+  iterations = BISECT_MAX_ITERATIONS,
 ): number {
   let lo = loMs;
   let hi = hiMs;
 
-  while (hi - lo > BISECT_PRECISION_MS) {
+  for (let i = 0; i < iterations && hi - lo > BISECT_PRECISION_MS; i += 1) {
     const mid = Math.round((lo + hi) / 2);
-    const sample = sampleLook(satrec, observerGd, mid);
-    if (!sample) break;
+    const matched = predicate(mid);
+    if (matched === null) break;
 
-    const above = sample.elevationDeg >= minElevationDeg;
-    if (rising) {
-      if (above) {
+    if (targetAtHi) {
+      if (matched) {
         hi = mid;
       } else {
         lo = mid;
       }
+    } else if (matched) {
+      lo = mid;
     } else {
-      if (above) {
-        lo = mid;
-      } else {
-        hi = mid;
-      }
+      hi = mid;
     }
   }
 
-  return rising ? hi : lo;
-}
-
-/**
- * Bisect a visibility state transition in `[loMs, hiMs]` to ~1 s precision.
- * When `becomingVisible` is `true`, `loMs` is not visible and `hiMs` is visible;
- * returns the earliest visible instant.
- * When `becomingVisible` is `false`, `loMs` is visible and `hiMs` is not visible;
- * returns the latest visible instant.
- */
-function bisectVisibilityTransition(
-  satrec: SatRec,
-  observerGd: ObserverRadians,
-  loMs: number,
-  hiMs: number,
-  minElevationDeg: number,
-  becomingVisible: boolean,
-): number {
-  let lo = loMs;
-  let hi = hiMs;
-
-  while (hi - lo > BISECT_PRECISION_MS) {
-    const mid = Math.round((lo + hi) / 2);
-    const vis = evaluateVisibilityAt(satrec, observerGd, mid, minElevationDeg);
-    if (!vis) break;
-
-    if (becomingVisible) {
-      if (vis.visible) {
-        hi = mid;
-      } else {
-        lo = mid;
-      }
-    } else {
-      if (vis.visible) {
-        lo = mid;
-      } else {
-        hi = mid;
-      }
-    }
-  }
-
-  return becomingVisible ? hi : lo;
+  return targetAtHi ? hi : lo;
 }
 
 function evaluatePassVisibility(
@@ -216,6 +173,11 @@ function evaluatePassVisibility(
   let visEndMs: number | null = null;
   let prevSample: VisibilitySample | null = null;
 
+  const isVisibleAt = (ms: number): boolean | null => {
+    const vis = evaluateVisibilityAt(satrec, observerGd, ms, minElevationDeg);
+    return vis ? vis.visible : null;
+  };
+
   for (const t of times) {
     const cur = evaluateVisibilityAt(satrec, observerGd, t, minElevationDeg);
     if (!cur) continue;
@@ -228,26 +190,12 @@ function evaluatePassVisibility(
       if (visStartMs === null) {
         visStartMs =
           prevSample && !prevSample.visible
-            ? bisectVisibilityTransition(
-                satrec,
-                observerGd,
-                prevSample.ms,
-                cur.ms,
-                minElevationDeg,
-                true,
-              )
+            ? bisectCrossing(prevSample.ms, cur.ms, isVisibleAt, true)
             : cur.ms;
       }
       visEndMs = cur.ms;
     } else if (prevSample && prevSample.visible) {
-      visEndMs = bisectVisibilityTransition(
-        satrec,
-        observerGd,
-        prevSample.ms,
-        cur.ms,
-        minElevationDeg,
-        false,
-      );
+      visEndMs = bisectCrossing(prevSample.ms, cur.ms, isVisibleAt, false);
     }
 
     prevSample = cur;
@@ -330,6 +278,11 @@ export function findPasses(options: FindPassesOptions): Pass[] {
   const endMs = fromMs + horizonDays * MS_PER_DAY;
   const passes: Pass[] = [];
 
+  const isAboveMinElevation = (ms: number): boolean | null => {
+    const sample = sampleLook(satrec, observerGd, ms);
+    return sample ? sample.elevationDeg >= minElevationDeg : null;
+  };
+
   let t = fromMs;
   let prev = sampleLook(satrec, observerGd, t);
 
@@ -343,14 +296,7 @@ export function findPasses(options: FindPassesOptions): Pass[] {
       prev.elevationDeg < minElevationDeg &&
       cur.elevationDeg >= minElevationDeg
     ) {
-      const riseMs = bisectElevationCrossing(
-        satrec,
-        observerGd,
-        t,
-        nextT,
-        minElevationDeg,
-        true,
-      );
+      const riseMs = bisectCrossing(t, nextT, isAboveMinElevation, true);
       const riseSample = sampleLook(satrec, observerGd, riseMs) ?? cur;
 
       // Step through the pass in 5 s increments to track coarse peak and detect set crossing.
@@ -367,14 +313,7 @@ export function findPasses(options: FindPassesOptions): Pass[] {
           break;
         }
         if (s.elevationDeg < minElevationDeg) {
-          setMs = bisectElevationCrossing(
-            satrec,
-            observerGd,
-            prevInPassT,
-            passT,
-            minElevationDeg,
-            false,
-          );
+          setMs = bisectCrossing(prevInPassT, passT, isAboveMinElevation, false);
           break;
         }
         if (s.elevationDeg > coarsePeak.elevationDeg) {

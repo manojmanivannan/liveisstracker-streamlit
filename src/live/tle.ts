@@ -1,3 +1,4 @@
+import { fetchWithTimeout, getDefaultStorage } from '../lib/browser';
 import { parseTleText } from '../lib/propagate';
 import type { StoredTle } from './types';
 
@@ -8,14 +9,6 @@ export const CELESTRAK_TLE_URL =
 export const TLE_REFRESH_MS = 2 * 60 * 60 * 1000; // 2 hours
 export const TLE_RETRY_MS = 15 * 60 * 1000; // 15 minutes
 export const TLE_FETCH_TIMEOUT_MS = 10_000; // 10 seconds
-
-function getDefaultStorage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Validate raw parsed JSON against the `iss.tle.v1` schema and SGP4 parser. */
 export function validateStoredTle(raw: unknown): StoredTle | null {
@@ -105,47 +98,28 @@ export async function fetchCelesTrakTle(
   externalSignal?: AbortSignal,
   fetchFn: typeof fetch = fetch,
 ): Promise<StoredTle> {
-  const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => {
-    controller.abort(new Error('TLE request timed out'));
-  }, TLE_FETCH_TIMEOUT_MS);
+  // Simple GET without custom headers to avoid CORS preflight.
+  const response = await fetchWithTimeout(
+    CELESTRAK_TLE_URL,
+    TLE_FETCH_TIMEOUT_MS,
+    externalSignal,
+    fetchFn,
+  );
 
-  const onExternalAbort = () => {
-    controller.abort(externalSignal?.reason);
+  if (response.status !== 200) {
+    throw new Error(`CelesTrak TLE request failed with HTTP ${response.status}`);
+  }
+
+  const text = await response.text();
+  const parsed = parseTleText(text);
+  if (!parsed) {
+    throw new Error('CelesTrak returned an invalid TLE payload');
+  }
+
+  return {
+    line1: parsed.line1,
+    line2: parsed.line2,
+    epoch: parsed.epoch,
+    fetchedAt: Date.now(),
   };
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      globalThis.clearTimeout(timeoutId);
-      controller.abort(externalSignal.reason);
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-    }
-  }
-
-  try {
-    // Simple GET without custom headers to avoid CORS preflight.
-    const response = await fetchFn(CELESTRAK_TLE_URL, {
-      signal: controller.signal,
-    });
-
-    if (response.status !== 200) {
-      throw new Error(`CelesTrak TLE request failed with HTTP ${response.status}`);
-    }
-
-    const text = await response.text();
-    const parsed = parseTleText(text);
-    if (!parsed) {
-      throw new Error('CelesTrak returned an invalid TLE payload');
-    }
-
-    return {
-      line1: parsed.line1,
-      line2: parsed.line2,
-      epoch: parsed.epoch,
-      fetchedAt: Date.now(),
-    };
-  } finally {
-    globalThis.clearTimeout(timeoutId);
-    externalSignal?.removeEventListener('abort', onExternalAbort);
-  }
 }

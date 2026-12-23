@@ -33,3 +33,11 @@ step for no benefit); Cloudflare Pages (another account/DNS for no benefit).
 - Pages has no custom headers, no redirects and no server-side logic; acceptable
   because the app needs none.
 - The old GHCR image tags remain published and frozen; they are not updated.
+
+## Amendment (2026-12-23)
+
+GitHub Pages remains the primary static host. Per user direction during cutover
+implementation (matching ADR-0005), `Dockerfile`, `.dockerignore`,
+`docker/nginx.conf`, and `.github/workflows/publish-image.yml` were retained
+rather than deleted, and updated to build and serve the static Vite/React/TS
+SPA via unprivileged nginx (UID `10001`) on port `8501`.

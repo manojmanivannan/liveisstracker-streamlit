@@ -19,7 +19,7 @@ not drift to synonyms the table rules out.
 | **Staleness tiers** | `live` (≤15 s), `stale` (>15 s), `lastKnown` (>2 min), `frozen` (>24 h). Drives the badge and whether propagation continues. | — |
 | **Sub-solar point** | The latitude/longitude where the Sun is overhead at a given instant. Used to place the directional light for day/night shading. | "sun position", "terminator" |
 | **Stub alias** | A Vite `resolve.alias` that replaces an unused heavy module (`three/webgpu`, `h3-js`) with a tiny local file, cutting ~185 KB gzip. | "shim", "polyfill" |
-| **Cutover** | The single atomic commit that adds the browser app and deletes the Python/Streamlit tree, container files and GHCR workflow. | "migration", "swap" |
+| **Cutover** | The single atomic commit that adds the browser app and retires the Python/Streamlit tree while retaining the updated static nginx container (`Dockerfile`, `docker/nginx.conf`) and GHCR workflow on port 8501. | "migration", "swap" |
 | **Orbital speed** | The feed's `velocity` in km/h, shown with a km/s equivalent. Never derived from two polls. | "ground speed" |
 | **Map** | The wayfinder index issue that lists decisions and the fog. | "epic", "tracker" |
 | **Ticket** | A child issue of the map whose resolution is a decision. | "task" (unless labelled `wayfinder:task`) |

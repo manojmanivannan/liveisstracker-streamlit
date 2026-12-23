@@ -15,11 +15,7 @@ export interface PassObserver {
 }
 
 /** Visibility outcome for a geometric pass above the elevation threshold. */
-export type PassVisibilityReason =
-  | 'visible'
-  | 'daylight'
-  | 'eclipsed'
-  | 'below_horizon';
+export type PassVisibilityReason = 'visible' | 'daylight' | 'eclipsed';
 
 /**
  * Predicted ISS pass over an observer.

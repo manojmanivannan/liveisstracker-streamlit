@@ -9,7 +9,9 @@ import {
 } from 'react';
 import Globe, { type GlobeMethods } from 'react-globe.gl';
 import * as THREE from 'three';
+import { wrapLongitude } from '../lib/geo';
 import { getTransitionDurationMs, readPrefersReducedMotion } from '../lib/reducedMotion';
+import type { SubSolarPoint } from '../lib/sunlight';
 import type { IssPositionSample } from '../live/types';
 import {
   ISS_MARKER_SCALE,
@@ -47,24 +49,12 @@ export interface GlobeArc {
   endLng: number;
 }
 
-export interface SubSolarPoint {
-  lat: number;
-  lng: number;
-}
-
 export interface IssGlobeHandle {
-  /** Access the underlying GlobeMethods instance for imperative 60 fps scene updates. */
-  getGlobe: () => GlobeMethods | undefined;
   /**
    * Tween camera to the ISS at altitude 1.6 over 800 ms (0 ms under reduced motion),
    * then stop. OrbitControls remain free with no follow mode.
    */
   centreOnIss: (target: { lat: number; lng: number }, reducedMotion?: boolean) => void;
-  /** Recenter camera on target coordinates (instant when reduced motion is active). */
-  centerOn: (
-    target: { lat: number; lng: number; altitude?: number },
-    durationMs?: number,
-  ) => void;
 }
 
 export interface IssGlobeProps {
@@ -83,26 +73,20 @@ export interface IssGlobeProps {
   issDesaturated?: boolean;
   /** Makes camera moves and canvas fade-in instant when `prefers-reduced-motion` is active. */
   reducedMotion?: boolean;
-  /** Custom 3D objects override for the custom layer. */
-  customLayerData?: ReadonlyArray<object>;
-  customThreeObject?: THREE.Object3D | ((obj: object) => THREE.Object3D);
-  customThreeObjectUpdate?: (obj: THREE.Object3D, sliceData: object) => void;
-  /** Invoked after the globe mounts and defaults (pixel ratio, lights, POV) are applied. */
-  onGlobeReady?: (globe: GlobeMethods) => void;
 }
 
 const EARTH_TEXTURE_URL = `${import.meta.env.BASE_URL}textures/earth-2048.jpg`;
 const INITIAL_POV = { lat: 20, lng: 0, altitude: 2.2 } as const;
 const CENTRE_ON_ISS_ALTITUDE = 1.6;
 const CENTRE_ON_ISS_DURATION_MS = 800;
-const DEFAULT_SUB_SOLAR: SubSolarPoint = { lat: 15, lng: -35 };
+const DEFAULT_SUB_SOLAR: SubSolarPoint = { lat: 15, lon: -35 };
 const RENDERER_CONFIG = { antialias: false, alpha: true } as const;
 
 const EMPTY_PATHS: object[] = [];
 const EMPTY_ARCS: object[] = [];
 const EMPTY_HTML: object[] = [];
 const EMPTY_CUSTOM: object[] = [];
-const BUILTIN_ISS_LAYER_DATA: ReadonlyArray<object> = [{}];
+const BUILTIN_ISS_LAYER_DATA: object[] = [{}];
 const NOOP_CUSTOM_UPDATE = (): void => {};
 
 // Pre-allocated vectors for zero-GC 60 fps ISS & nadir updates.
@@ -112,11 +96,6 @@ const _nadirPos = new THREE.Vector3();
 
 const GROUND_TRACK_COLOR = 'rgba(94, 234, 212, 0.35)';
 const ARC_COLOR = 'rgba(94, 234, 212, 0.7)';
-
-function wrapLongitude(lng: number): number {
-  const wrapped = ((((lng + 180) % 360) + 360) % 360) - 180;
-  return wrapped === -180 && lng > 0 ? 180 : wrapped;
-}
 
 function createHomePinElement(pin: HomePin): HTMLElement {
   const wrapper = document.createElement('div');
@@ -165,10 +144,6 @@ export function IssGlobe({
   sampleIssPosition,
   issDesaturated = false,
   reducedMotion = false,
-  customLayerData,
-  customThreeObject,
-  customThreeObjectUpdate,
-  onGlobeReady,
 }: IssGlobeProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const globeRef = useRef<GlobeMethods | undefined>(undefined);
@@ -392,7 +367,7 @@ export function IssGlobe({
   const positionSunLight = useCallback((globe: GlobeMethods, point: SubSolarPoint) => {
     const dirLight = directionalLightRef.current;
     if (!dirLight) return;
-    const coords = globe.getCoords(point.lat, wrapLongitude(point.lng), 3.5);
+    const coords = globe.getCoords(point.lat, wrapLongitude(point.lon), 3.5);
     dirLight.position.set(coords.x, coords.y, coords.z);
   }, []);
 
@@ -437,8 +412,7 @@ export function IssGlobe({
     }
 
     setGlobeReady(true);
-    onGlobeReady?.(globe);
-  }, [onGlobeReady, positionSunLight]);
+  }, [positionSunLight]);
 
   // Reposition directional sunlight whenever sub-solar coordinates update.
   useEffect(() => {
@@ -450,7 +424,6 @@ export function IssGlobe({
   useImperativeHandle(
     ref,
     () => ({
-      getGlobe: () => globeRef.current,
       centreOnIss: (target, reducedMotionArg) => {
         const globe = globeRef.current;
         if (!globe) return;
@@ -462,20 +435,6 @@ export function IssGlobe({
             lat: target.lat,
             lng: wrapLongitude(target.lng),
             altitude: CENTRE_ON_ISS_ALTITUDE,
-          },
-          effectiveDuration,
-        );
-      },
-      centerOn: (target, durationMs = CENTRE_ON_ISS_DURATION_MS) => {
-        const globe = globeRef.current;
-        if (!globe) return;
-        const isReduced = reducedMotionRef.current || readPrefersReducedMotion();
-        const effectiveDuration = getTransitionDurationMs(durationMs, isReduced);
-        globe.pointOfView(
-          {
-            lat: target.lat,
-            lng: wrapLongitude(target.lng),
-            altitude: target.altitude ?? CENTRE_ON_ISS_ALTITUDE,
           },
           effectiveDuration,
         );
@@ -496,7 +455,6 @@ export function IssGlobe({
     () => (homeCity ? [homeCity] : EMPTY_HTML),
     [homeCity],
   );
-  const useBuiltinIssLayer = Boolean(sampleIssPosition) && !customLayerData && !customThreeObject;
 
   const builtinIssObject = useCallback(() => {
     if (issMarkerRef.current) {
@@ -510,16 +468,9 @@ export function IssGlobe({
     return group;
   }, []);
 
-  const customData = useMemo(() => {
-    if (customLayerData && customLayerData.length > 0) return [...customLayerData];
-    if (useBuiltinIssLayer) return [...BUILTIN_ISS_LAYER_DATA];
-    return EMPTY_CUSTOM;
-  }, [customLayerData, useBuiltinIssLayer]);
-
-  const resolvedCustomThreeObject = useBuiltinIssLayer ? builtinIssObject : customThreeObject;
-  const resolvedCustomThreeObjectUpdate = useBuiltinIssLayer
-    ? NOOP_CUSTOM_UPDATE
-    : customThreeObjectUpdate;
+  const customData = hasIssSampler ? BUILTIN_ISS_LAYER_DATA : EMPTY_CUSTOM;
+  const resolvedCustomThreeObject = hasIssSampler ? builtinIssObject : undefined;
+  const resolvedCustomThreeObjectUpdate = hasIssSampler ? NOOP_CUSTOM_UPDATE : undefined;
 
   const pathPointsAccessor = useCallback(
     (d: object) => (d as GroundTrackPath).points as GroundTrackPoint[],

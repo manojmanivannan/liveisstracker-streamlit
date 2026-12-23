@@ -7,6 +7,7 @@ import {
   type RingBuffer,
   type SatRec,
 } from '../lib/propagate';
+import { getBlendFactor } from '../lib/reducedMotion';
 import type {
   CorrectionBlend,
   LiveFix,
@@ -125,11 +126,11 @@ export function computeCorrectionUpdate(
 export function interpolateCorrection(
   blend: CorrectionBlend | null,
   nowMs: number,
+  reducedMotion = false,
 ): EcefKm | null {
   if (!blend) return null;
-  if (blend.durationMs <= 0) return blend.to;
 
-  const progress = Math.max(0, Math.min(1, (nowMs - blend.startMs) / blend.durationMs));
+  const progress = getBlendFactor(nowMs - blend.startMs, blend.durationMs, reducedMotion);
   if (progress <= 0) return blend.from;
   if (progress >= 1) return blend.to;
 
@@ -281,17 +282,22 @@ export function computeErrorBackoffMs(params: {
 
 /**
  * Compute delay (ms) before polling after returning to foreground or regaining connectivity.
- * Polls immediately (`0 ms`) when `>= 5 s` have elapsed since the last poll activity;
- * otherwise waits for the remainder of the 5 s window.
+ * Polls immediately (`0 ms`) when at least `max(POLL_BASE_MS, minDelayMs)` have elapsed
+ * since the last poll activity; otherwise waits for the remainder of that window so active
+ * 429, rate-limit, or `frozen` backoff is respected.
  */
 export function computeResumePollDelayMs(
   lastPollActivityAtMs: number | null,
   nowMs: number,
+  minDelayMs = POLL_BASE_MS,
 ): number {
   if (lastPollActivityAtMs === null) return 0;
+  const requiredDelayMs = Number.isFinite(minDelayMs)
+    ? Math.max(POLL_BASE_MS, minDelayMs)
+    : POLL_BASE_MS;
   const elapsedMs = nowMs - lastPollActivityAtMs;
-  if (elapsedMs >= POLL_BASE_MS) return 0;
-  return Math.max(0, POLL_BASE_MS - elapsedMs);
+  if (elapsedMs >= requiredDelayMs) return 0;
+  return Math.max(0, requiredDelayMs - elapsedMs);
 }
 
 function applyStalenessTick(state: LiveIssState, nowMs: number): LiveIssState {
@@ -360,8 +366,13 @@ export function reduce(state: LiveIssState, event: LiveIssEvent): LiveIssState {
       const nextRateRemaining =
         event.rateRemaining !== undefined ? event.rateRemaining : state.rateRemaining;
 
-      // Discard any incoming fix older than or equal to the fix already displayed.
-      if (state.fix && event.fix.timestamp <= state.fix.timestamp) {
+      // Discard strictly older fixes always, and equal-timestamp duplicates once live this session.
+      // An equal-timestamp live response after hydration still transitions cleanly to `live`.
+      if (
+        state.fix !== null &&
+        (event.fix.timestamp < state.fix.timestamp ||
+          (state.hasLiveFixThisSession && event.fix.timestamp === state.fix.timestamp))
+      ) {
         const refreshed = applyStalenessTick(state, event.responseEndMs);
         const backoffMs = computeSuccessPollDelayMs({
           rateRemaining: nextRateRemaining,
@@ -457,7 +468,12 @@ export function reduce(state: LiveIssState, event: LiveIssEvent): LiveIssState {
             event.nowMs,
           );
           if (activePrev) {
-            const update = computeCorrectionUpdate(activePrev, corrNew, event.nowMs, false);
+            const update = computeCorrectionUpdate(
+              activePrev,
+              corrNew,
+              event.nowMs,
+              Boolean(event.reducedMotion),
+            );
             correctionEcef = update.correctionEcef;
             correctionBlend = update.blend;
           } else {

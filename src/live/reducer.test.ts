@@ -175,6 +175,49 @@ describe('correction rule (snap vs blend/lerp)', () => {
     expect(snapped.correctionBlend).toBeNull();
     expect(snapped.correctionEcef).not.toBeNull();
   });
+
+  it('snaps TLE refresh correction immediately when reducedMotion is enabled', () => {
+    const nowMs = FIX_BASE_TS * 1000;
+    const baseState = reduce(createInitialLiveState(), {
+      type: 'hydrate',
+      tle: SAMPLE_TLE,
+      fix: null,
+      nowMs,
+    });
+
+    const baseFix = makeFixAtPropagated(FIX_BASE_TS);
+    const liveFix: LiveFix = { ...baseFix, altKm: baseFix.altKm + 2 };
+    const liveState = reduce(baseState, {
+      type: 'fix',
+      fix: liveFix,
+      requestStartMs: nowMs - 100,
+      responseEndMs: nowMs,
+      reducedMotion: true,
+    });
+    expect(liveState.correctionEcef).not.toBeNull();
+
+    const refreshedTle: StoredTle = {
+      ...SAMPLE_TLE,
+      fetchedAt: nowMs + 7_200_000,
+    };
+
+    const blendedOnTle = reduce(liveState, {
+      type: 'tle',
+      tle: refreshedTle,
+      nowMs: nowMs + 2_000,
+    });
+    expect(blendedOnTle.correctionEcef).not.toBeNull();
+    expect(blendedOnTle.correctionBlend).not.toBeNull();
+
+    const snappedOnTle = reduce(liveState, {
+      type: 'tle',
+      tle: refreshedTle,
+      nowMs: nowMs + 2_000,
+      reducedMotion: true,
+    });
+    expect(snappedOnTle.correctionEcef).not.toBeNull();
+    expect(snappedOnTle.correctionBlend).toBeNull();
+  });
 });
 
 describe('clock offset', () => {
@@ -264,11 +307,31 @@ describe('polling backoff and rate limiting', () => {
     );
   });
 
-  it('computes resume poll delay enforcing >= 5 s since last request', () => {
+  it('computes resume poll delay enforcing >= 5 s in healthy state and respecting active backoff', () => {
     expect(computeResumePollDelayMs(null, 10_000)).toBe(0);
-    expect(computeResumePollDelayMs(10_000, 15_000)).toBe(0);
-    expect(computeResumePollDelayMs(10_000, 18_000)).toBe(0);
-    expect(computeResumePollDelayMs(10_000, 12_000)).toBe(3_000);
+    expect(computeResumePollDelayMs(10_000, 15_000, POLL_BASE_MS)).toBe(0);
+    expect(computeResumePollDelayMs(10_000, 18_000, POLL_BASE_MS)).toBe(0);
+    expect(computeResumePollDelayMs(10_000, 12_000, POLL_BASE_MS)).toBe(3_000);
+
+    // Rate-limit / frozen 60 s backoff is respected on resume rather than polling after 5 s
+    expect(computeResumePollDelayMs(10_000, 16_000, RATE_LIMIT_BACKOFF_MS)).toBe(54_000);
+    expect(computeResumePollDelayMs(10_000, 16_000, FROZEN_RETRY_MS)).toBe(54_000);
+    expect(computeResumePollDelayMs(10_000, 70_000, RATE_LIMIT_BACKOFF_MS)).toBe(0);
+
+    // HTTP 429 Retry-After > 60 s is also respected on resume
+    const after429 = reduce(createInitialLiveState(), {
+      type: 'error',
+      nowMs: 10_000,
+      httpStatus: 429,
+      retryAfterMs: 90_000,
+    });
+    expect(after429.backoffMs).toBe(90_000);
+    expect(
+      computeResumePollDelayMs(after429.lastPollCompletedAt, 20_000, after429.backoffMs),
+    ).toBe(80_000);
+    expect(
+      computeResumePollDelayMs(after429.lastPollCompletedAt, 100_000, after429.backoffMs),
+    ).toBe(0);
   });
 });
 
@@ -302,7 +365,7 @@ describe('stale-response discard', () => {
     expect(afterOlder.fix).toBe(firstFix);
     expect(afterOlder.correctionEcef).toBe(prevCorrection);
 
-    // Equal timestamp
+    // Equal timestamp after already receiving a live fix this session -> discarded
     const sameFix = makeFixAtPropagated(FIX_BASE_TS, { velocityKmh: 88_888 });
     const afterSame = reduce(state, {
       type: 'fix',
@@ -312,6 +375,54 @@ describe('stale-response discard', () => {
     });
     expect(afterSame.fix).toBe(firstFix);
     expect(afterSame.correctionEcef).toBe(prevCorrection);
+  });
+
+  it('transitions hydrated fix to live on equal-timestamp response while discarding strictly older fixes', () => {
+    const hydratedFix = makeFixAtPropagated(FIX_BASE_TS);
+    const hydrated = reduce(createInitialLiveState(), {
+      type: 'hydrate',
+      tle: SAMPLE_TLE,
+      fix: hydratedFix,
+      nowMs: (FIX_BASE_TS + 2) * 1000,
+    });
+    expect(hydrated.status).toBe('lastKnown');
+    expect(hydrated.hasLiveFixThisSession).toBe(false);
+
+    // Strictly older fix is still discarded before live hydration
+    const strictlyOlderFix = makeFixAtPropagated(FIX_BASE_TS - 1, { velocityKmh: 99_999 });
+    const afterOlder = reduce(hydrated, {
+      type: 'fix',
+      fix: strictlyOlderFix,
+      requestStartMs: (FIX_BASE_TS + 2) * 1000,
+      responseEndMs: (FIX_BASE_TS + 2) * 1000 + 150,
+    });
+    expect(afterOlder.fix).toBe(hydratedFix);
+    expect(afterOlder.hasLiveFixThisSession).toBe(false);
+    expect(afterOlder.status).toBe('lastKnown');
+
+    // Equal-timestamp fresh live response transitions hydrated state cleanly to `live`
+    const equalTsLiveFix = makeFixAtPropagated(FIX_BASE_TS, {
+      receivedAt: (FIX_BASE_TS + 3) * 1000,
+    });
+    const afterEqual = reduce(hydrated, {
+      type: 'fix',
+      fix: equalTsLiveFix,
+      requestStartMs: (FIX_BASE_TS + 3) * 1000 - 100,
+      responseEndMs: (FIX_BASE_TS + 3) * 1000,
+    });
+    expect(afterEqual.fix).toBe(equalTsLiveFix);
+    expect(afterEqual.hasLiveFixThisSession).toBe(true);
+    expect(afterEqual.status).toBe('live');
+
+    // Subsequent duplicate equal-timestamp response once live is discarded
+    const duplicateAfterLive = makeFixAtPropagated(FIX_BASE_TS, { velocityKmh: 77_777 });
+    const afterDuplicate = reduce(afterEqual, {
+      type: 'fix',
+      fix: duplicateAfterLive,
+      requestStartMs: (FIX_BASE_TS + 8) * 1000 - 100,
+      responseEndMs: (FIX_BASE_TS + 8) * 1000,
+    });
+    expect(afterDuplicate.fix).toBe(equalTsLiveFix);
   });
 });
 
