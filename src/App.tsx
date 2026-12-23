@@ -11,7 +11,7 @@ export function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
 
-  const { groundTrack, subSolar, getSampleAt } = useLiveIss();
+  const { groundTrack, subSolar, telemetry, getSampleAt } = useLiveIss({ reducedMotion });
 
   const groundTracks = useMemo<ReadonlyArray<GroundTrackPath>>(
     () => (groundTrack.length > 0 ? [{ points: groundTrack }] : []),
@@ -34,10 +34,22 @@ export function App() {
         subSolar={subSolar}
         groundTracks={groundTracks}
         sampleIssPosition={getSampleAt}
+        issDesaturated={telemetry.issDesaturated}
         reducedMotion={reducedMotion}
       />
       <div className="ui-overlay">
-        <Hud statusTone="connecting" statusText="Connecting…" onOpenAbout={handleOpenAbout} />
+        <Hud
+          latitude={telemetry.latitude}
+          longitude={telemetry.longitude}
+          altitudeKm={telemetry.altitudeKm}
+          orbitalSpeedKmh={telemetry.orbitalSpeedKmh}
+          distanceKm={null}
+          statusTone={telemetry.status}
+          statusText={telemetry.statusText}
+          statusDetail={telemetry.statusDetail}
+          liveSummary={telemetry.liveSummary}
+          onOpenAbout={handleOpenAbout}
+        />
         <CentreButton onClick={handleCentreOnIss} />
       </div>
       <AboutDialog open={aboutOpen} onClose={handleCloseAbout} />

@@ -17,6 +17,7 @@ export interface HudProps {
   homeCityName?: string | null;
   statusTone?: ConnectionBadgeTone;
   statusText?: string | null;
+  statusDetail?: string | null;
   liveSummary?: string;
   onOpenAbout: () => void;
   children?: ReactNode;
@@ -31,6 +32,7 @@ export function Hud({
   homeCityName,
   statusTone = 'connecting',
   statusText = 'Connecting…',
+  statusDetail = null,
   liveSummary,
   onOpenAbout,
   children,
@@ -46,8 +48,13 @@ export function Hud({
       <header className="hud-header">
         <div className="hud-title-group">
           <h1 className="hud-title">ISS Live Tracker</h1>
-          {statusText ? (
-            <span className={`status-chip status-chip--${statusTone}`}>{statusText}</span>
+          {statusText || statusDetail ? (
+            <div className="status-row">
+              {statusText ? (
+                <span className={`status-chip status-chip--${statusTone}`}>{statusText}</span>
+              ) : null}
+              {statusDetail ? <span className="status-detail">{statusDetail}</span> : null}
+            </div>
           ) : null}
         </div>
         <button
