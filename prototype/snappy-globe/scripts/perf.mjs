@@ -73,6 +73,19 @@ async function run({ label, viewport, dpr, cpuThrottle, seconds }) {
   await page.locator('button.centre').click();
   await page.waitForTimeout(1200);
   await page.screenshot({ path: path.join(OUT, `${label}-iss.png`) });
+
+  // Drag the camera off-axis so the nadir pool and tether are side-on and
+  // visible, rather than hidden directly behind the model.
+  await page.mouse.move(viewport.width / 2, viewport.height * 0.55);
+  await page.mouse.down();
+  await page.mouse.move(
+    viewport.width / 2 - 55,
+    viewport.height * 0.55 + 30,
+    { steps: 10 },
+  );
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: path.join(OUT, `${label}-nadir.png`) });
   const motion = await page.evaluate(async () => {
     const a = { ...window.__protoStats };
     await new Promise((r) => setTimeout(r, 1000));

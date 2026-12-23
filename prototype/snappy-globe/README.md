@@ -34,6 +34,11 @@ selected home city. "Centre on ISS" points the camera at the marker.
 - `wheretheiss.at /v1/satellites/25544` polled every ~5 s. Each fix becomes an
   additive lat/lng/alt offset against propagation; it snaps when >30 km and
   otherwise smooths with a ~0.4 s time constant.
+- The marker is a primitive-built 3D ISS (truss along local X, modules along
+  local Z, four solar-array pairs), oriented every frame along the orbit:
+  truss across the track, modules pointing forward. No external model asset.
+- A nadir light pool and a faint tether sit directly beneath the station, so
+  its ground position is readable while the camera is off-axis.
 - HUD React state updates at 4 Hz; frames never touch React.
 
 ## What the harness measured
@@ -78,8 +83,12 @@ optimisation, not a feel question.
   black; the prototype replaces the lights with ambient + directional so the
   marker stays visible over the night side. The Blue Marble texture at
   phone scale looks good enough to settle the visual direction.
-- **Open:** real-phone frame rate and touch feel. Run it on a phone before
-  calling the phone budget proven.
+- **Visual finding:** a dot is not enough at globe scale. A primitive 3D ISS
+  oriented along the track plus a nadir light pool reads clearly at both
+  default and zoomed-in camera distances, and costs nothing — no model asset,
+  no loader.
+- **Human sign-off:** the prototype looks right and is frozen here. Frame rate
+  on a physical phone remains a numeric lower bound, not a measured guarantee.
 
 ## Perf harness
 
@@ -89,4 +98,5 @@ CHROME_PATH=$(which google-chrome) npm run perf
 ```
 
 Artifacts land in `perf-artifacts/` (`results.json`, phone and desktop
-screenshots, and a marker-centred phone shot).
+screenshots, a marker-centred phone shot, and an off-axis shot showing the
+nadir pool).

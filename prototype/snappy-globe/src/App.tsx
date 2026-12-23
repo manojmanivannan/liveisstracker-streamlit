@@ -23,6 +23,7 @@ import {
   wrapLng,
   type City,
 } from './lib/geo';
+import { buildIssModel, orientIss } from './lib/issModel';
 
 type TleStatus = 'loading' | 'live' | 'fallback';
 
@@ -52,9 +53,12 @@ interface Snapshot {
 const TEXTURE =
   'https://unpkg.com/three-globe/example/img/earth-blue-marble.jpg';
 
-let haloTexture: THREE.Texture | null = null;
-function getHaloTexture(): THREE.Texture {
-  if (haloTexture) return haloTexture;
+const ISS_SCALE = 1.35; // overall icon span ~10 globe units
+
+let spotTexture: THREE.Texture | null = null;
+/** Soft radial glow, white core fading to transparent: the nadir light pool. */
+function getSpotTexture(): THREE.Texture {
+  if (spotTexture) return spotTexture;
   const size = 128;
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -67,35 +71,21 @@ function getHaloTexture(): THREE.Texture {
     size / 2,
     size / 2,
   );
-  g.addColorStop(0, 'rgba(190,240,255,1)');
-  g.addColorStop(0.25, 'rgba(90,190,255,0.55)');
-  g.addColorStop(1, 'rgba(40,120,255,0)');
+  g.addColorStop(0, 'rgba(215,245,255,0.95)');
+  g.addColorStop(0.35, 'rgba(140,220,255,0.5)');
+  g.addColorStop(0.75, 'rgba(90,180,255,0.14)');
+  g.addColorStop(1, 'rgba(90,180,255,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
-  haloTexture = new THREE.CanvasTexture(c);
-  return haloTexture;
+  spotTexture = new THREE.CanvasTexture(c);
+  spotTexture.colorSpace = THREE.SRGBColorSpace;
+  return spotTexture;
 }
-
-function buildIssObject(): THREE.Object3D {
-  const group = new THREE.Group();
-  const core = new THREE.Mesh(
-    new THREE.SphereGeometry(1.7, 20, 20),
-    new THREE.MeshBasicMaterial({ color: 0xffd166 }),
-  );
-  group.add(core);
-  const halo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: getHaloTexture(),
-      color: 0x8fd8ff,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
-  halo.scale.set(16, 16, 1);
-  group.add(halo);
-  return group;
-}
+const _forward = new THREE.Vector3();
+const _here = new THREE.Vector3();
+const _nadir = new THREE.Vector3();
+const _normal = new THREE.Vector3();
+const _zAxis = new THREE.Vector3(0, 0, 1);
 
 function offsetLengthKm(o: Offset, atLat: number): number {
   const dLatKm = o.lat * 111.32;
@@ -117,6 +107,8 @@ export default function App() {
   const globeRef = useRef<GlobeMethods | undefined>(undefined);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const markerRef = useRef<THREE.Object3D | null>(null);
+  const groundRef = useRef<THREE.Mesh | null>(null);
+  const tetherRef = useRef<THREE.Line | null>(null);
 
   const [size, setSize] = useState({ width: window.innerWidth, height: window.innerHeight });
   const [tle, setTle] = useState<Tle | null>(null);
@@ -271,7 +263,59 @@ export default function App() {
       const altKm = Math.max(200, g.altKm + o.alt);
 
       const pos = globe.getCoords(lat, lng, altitudeFraction(altKm));
-      if (pos) marker.position.set(pos.x, pos.y, pos.z);
+      if (pos) {
+        _here.set(pos.x, pos.y, pos.z);
+        marker.position.copy(_here);
+
+        // Point the model along the orbit: truss across, modules forward.
+        const ahead = buffer.sampleAt(wall + 700);
+        const nextPos = ahead
+          ? globe.getCoords(
+              ahead.lat + o.lat,
+              wrapLng(ahead.lng + o.lng),
+              altitudeFraction(Math.max(200, ahead.altKm + o.alt)),
+            )
+          : null;
+        if (nextPos) {
+          _forward.set(
+            nextPos.x - _here.x,
+            nextPos.y - _here.y,
+            nextPos.z - _here.z,
+          );
+          orientIss(marker, _here, _forward);
+        }
+
+        // Nadir light pool + tether: a virtual light straight down from the
+        // station, so the ground position is readable at a glance.
+        const ground = groundRef.current;
+        const tether = tetherRef.current;
+        const nadir = globe.getCoords(lat, lng, 0.004);
+        if (ground && nadir) {
+          _nadir.set(nadir.x, nadir.y, nadir.z);
+          _normal.copy(_nadir).normalize();
+          ground.position.copy(_nadir);
+          ground.quaternion.setFromUnitVectors(_zAxis, _normal);
+          ground.scale.setScalar(6.5);
+          ground.visible = true;
+        }
+        if (tether && nadir) {
+          const attr = tether.geometry.getAttribute(
+            'position',
+          ) as THREE.BufferAttribute;
+          attr.setXYZ(0, _here.x, _here.y, _here.z);
+          attr.setXYZ(1, nadir.x, nadir.y, nadir.z);
+          attr.needsUpdate = true;
+          tether.visible = true;
+        }
+
+        latestRef.current = {
+          lat,
+          lng,
+          altKm,
+          speedKmS: g.speedKmS,
+        };
+        return;
+      }
 
       latestRef.current = { lat, lng, altKm, speedKmS: g.speedKmS };
     };
@@ -344,6 +388,38 @@ export default function App() {
     const dir = new THREE.DirectionalLight(0xffffff, 1.4);
     dir.position.set(1, 0.6, 1);
     g.lights([ambient, dir]);
+
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 32),
+      new THREE.MeshBasicMaterial({
+        map: getSpotTexture(),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    ground.visible = false;
+    ground.renderOrder = 2;
+    g.scene().add(ground);
+    groundRef.current = ground;
+
+    const tether = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0, 0, 0),
+      ]),
+      new THREE.LineBasicMaterial({
+        color: 0x8fd8ff,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+      }),
+    );
+    tether.frustumCulled = false;
+    tether.visible = false;
+    g.scene().add(tether);
+    tetherRef.current = tether;
+
     g.pointOfView(
       { lat: homeRef.current.lat, lng: homeRef.current.lng, altitude: 2.4 },
       0,
@@ -356,7 +432,8 @@ export default function App() {
     [home],
   );
   const customThreeObject = useCallback(() => {
-    const obj = buildIssObject();
+    const obj = buildIssModel();
+    obj.scale.setScalar(ISS_SCALE);
     markerRef.current = obj;
     return obj;
   }, []);
