@@ -3,7 +3,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  base: '/liveisstracker-streamlit/',
+  base: process.env.VITE_BASE ?? '/liveisstracker-streamlit/',
   plugins: [react()],
   resolve: {
     alias: [
